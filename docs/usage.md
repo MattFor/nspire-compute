@@ -8,7 +8,7 @@ entries and TI's own commands (finance, statistics, distributions, bases) need n
 ## Requirements
 
 - Linux and `giac` on `PATH` (or `/usr/bin/giac`, or `NSPIRE_GIAC=/path/to/giac`). Void: `xbps-install giac`.
-  Debian and Ubuntu: `apt install xcas`. Arch: the `giac` package.
+  Ubuntu: `apt install xcas`.
 - For `where: auto`: [shared-compute](https://github.com/MattFor/shared-compute) on this machine, and on each machine
   that should take calculations, `nspire-compute`, `giac` and the capability below.
 
@@ -95,7 +95,9 @@ The job sends no files and brings none back. The expression is one word after `-
 so shared-compute runs it without a shell: quotes, `;`, `$()` and newlines in an expression stay text. The server
 computes here instead, and says why in `note`, when `shared-compute` is missing, no machine can take the job, or the
 job fails on the way. An error in the expression or a timeout on the other machine is the result; it is not
-computed again here.
+computed again here. A job that gives no answer in its limit plus 10 s ends the call with an error, and nothing is
+computed here. A cancelled call stops the `shared-compute run` here; the job on the other machine stops at its own
+limit.
 
 Each machine that should take calculations declares the capability in its shared-compute `config.toml`, then runs
 `shared-compute daemon --reload`:

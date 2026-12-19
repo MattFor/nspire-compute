@@ -11,17 +11,17 @@ TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on t
 
 - Exact algebra, calculus, equation solving, matrices, statistics and finance, answered in the handheld's own forms:
   `solve(x^2=2,x)` gives `x=−√(2) or x=√(2)`.
-- An MCP server with one tool, `calculate`, so an agent can compute instead of guessing.
+- An MCP server with one tool, `calculate`, for AI agents.
 - Expensive calculations go to the best free machine of a [shared-compute](https://github.com/MattFor/shared-compute)
   mesh, and run here when there is no mesh.
 - Angle, exact or approximate, and display digits as on the handheld; a time limit on every calculation.
-- Expressions travel as text: never through a shell, and never as Giac code.
+- An expression reaches the other machine as one argument. No shell reads it, and it never runs as Giac code.
 
 TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI.
 
 ## Requirements
 
-Linux, Rust 1.92 or newer, and `giac` (Void: `xbps-install giac`; Debian and Ubuntu: `apt install xcas`).
+Linux, Rust 1.92 or newer, and `giac` (Void: `xbps-install giac`; Ubuntu: `apt install xcas`).
 
 ## Install
 
@@ -47,6 +47,8 @@ The agent skill: [skills/nspire-compute](skills/nspire-compute/SKILL.md).
 
 `cargo build --release`, then `cargo test`, with nspire-desktop checked out next to this repo. The symbolic tests
 say they were skipped when `giac` is missing.
+
+<!-- TODO(user): ## Disclosure, in your own words, if you choose to add one. -->
 
 ## License
 

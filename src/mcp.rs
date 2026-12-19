@@ -320,8 +320,13 @@ impl Server {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<Json<Answer>, String> {
 		let calc = Calc::new(a)?;
+		// One deadline for the whole call, so it ends before a client's 60 s timeout whatever the mesh does.
+		let deadline = Duration::from_secs(calc.limit) + MESH_MARGIN;
 		tokio::select! {
-			r = calc.run() => r.map(Json),
+			r = tokio::time::timeout(deadline, calc.run()) => match r {
+				Ok(r) => r.map(Json),
+				Err(_) => Err(format!("no answer within {} s", deadline.as_secs())),
+			},
 			() = ctx.ct.cancelled() => Err("cancelled".into()),
 		}
 	}

@@ -38,7 +38,8 @@ pub fn have_giac() -> bool {
 
 /// A stand-in for `shared-compute`: it keeps the words of each call NUL-separated in `DIR/where.args` or
 /// `DIR/run.args`, answers `where` with `DIR/where.json`, and runs a job's words here, as the real one runs
-/// several words: directly, without a shell. `DIR/run.fail` makes `run` fail as the mesh does (exit 125).
+/// several words: directly, without a shell. `DIR/run.fail` makes `run` fail as the mesh does (exit 125);
+/// `DIR/run.hang` makes it never answer, with its process ID in `DIR/run.pid`.
 pub const FAKE_MESH: &str = r#"#!/bin/sh
 printf '%s\0' "$@" > "$FAKE_DIR/$1.args"
 case $1 in
@@ -47,6 +48,10 @@ run)
 	if [ -e "$FAKE_DIR/run.fail" ]; then
 		echo 'shared-compute: job failed: lost link' >&2
 		exit 125
+	fi
+	if [ -e "$FAKE_DIR/run.hang" ]; then
+		echo $$ > "$FAKE_DIR/run.pid"
+		exec sleep 60
 	fi
 	while [ "$1" != -- ]; do shift; done
 	shift

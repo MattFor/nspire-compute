@@ -31,6 +31,6 @@ The `calculate` tool evaluates one TI-Nspire CX CAS expression and returns the a
 ## Read the result
 
 - An error in the expression comes back as TI's message, like `Error: Syntax error` or `Error: Dimension mismatch`, with the machine. Fix the expression; a retry gives the same error.
-- `giac is not installed`: the machine has no engine. Tell the user to install `giac` (Void: `xbps-install giac`; Debian and Ubuntu: `apt install xcas`).
+- `giac is not installed`: the machine has no engine. Tell the user to install `giac` (Void: `xbps-install giac`; Ubuntu: `apt install xcas`).
 - An answer over 24 000 bytes is cut, and `cut_from` gives its full length.
 - Some answers differ from TI's in form: see the project's `docs/usage.md`. Report the answer as the tool gives it.

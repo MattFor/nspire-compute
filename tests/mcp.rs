@@ -226,3 +226,28 @@ async fn falls_back_here_when_the_mesh_cannot_take_it() {
 	assert!(a["note"].as_str().is_some_and(|n| n.contains("lost link")), "{a}");
 	client.cancel().await.expect("closes");
 }
+
+#[tokio::test]
+async fn a_silent_job_ends_in_an_error_and_is_stopped() {
+	let mesh = fake_mesh();
+	std::fs::write(mesh.join("run.hang"), "").expect("written");
+	let client = with_mesh(&mesh).await;
+	let started = std::time::Instant::now();
+	let r = call(&client, json!({ "expression": "2+3", "timeout": 1 })).await;
+	let took = started.elapsed();
+	assert_eq!(r.is_error, Some(true), "{}", text(&r));
+	assert!(text(&r).contains("11 s"), "{}", text(&r));
+	assert!(took < std::time::Duration::from_secs(14), "{took:?}");
+	let pid = std::fs::read_to_string(mesh.join("run.pid")).expect("the job started");
+	let stat = std::path::PathBuf::from(format!("/proc/{}/stat", pid.trim()));
+	// Killed at once; the runtime reaps it soon after.
+	let gone = (0..100).any(|_| {
+		let alive = std::fs::read_to_string(&stat).is_ok_and(|s| !s.contains(") Z "));
+		if alive {
+			std::thread::sleep(std::time::Duration::from_millis(20));
+		}
+		!alive
+	});
+	assert!(gone, "the job's process is still running");
+	client.cancel().await.expect("closes");
+}
