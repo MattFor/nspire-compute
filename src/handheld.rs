@@ -2,15 +2,22 @@
 //!
 //! Off by default twice: the machine's owner turns it on with `handheld = true` in the config file ([`config_file`]),
 //! and the caller asks for it. Everything that can be checked without the calculator is checked first: the switch,
-//! the settings, the expression ([`plan`]) and that a calculator is on USB.
+//! the settings, the expression ([`plan`]) and that a calculator is on USB. Then [`run`] types the expression into
+//! the Scratchpad through `nspired`, under the hardware lock, and checks a screenshot after every step.
 
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use nspire_link::{Calculator, KEY_PAUSE, Key, Screenshot, keys};
 use nspire_math::edit::{Editor, Elem, Kind, Row};
+use nspire_math::eval::{NoEnvironment, Value};
 use nspire_math::format::{CalculationMode, DisplaySettings};
-use nspire_math::{BinaryOp, MathNode, Number, PostfixOp, PrefixOp, parse, to_linear};
+use nspire_math::{BinaryOp, MathNode, PostfixOp, PrefixOp, parse, to_linear};
+use nspired::{Client, Selector};
 
-use crate::eval::{EXPRESSION, NO_ENGINE, Reply, Request, failed};
+use crate::eval::{EXPRESSION, NO_ENGINE, Reply, Request, USAGE, failed};
 
 /// Where Linux lists USB devices.
 pub const USB_DEVICES: &str = "/sys/bus/usb/devices";
@@ -34,14 +41,40 @@ const ALLOWED: &[&str] = &[
 /// Solvers: allowed only with a lower and an upper bound on the variable (`solve(x^2=2,x)|x>0 and x<9`).
 const SOLVERS: &[&str] = &["csolve", "czeros", "nsolve", "solve", "zeros"];
 
-/// Functions whose time grows with the size of an integer argument.
+/// Functions whose time grows with the size of a number argument.
 const NUMBER_HEAVY: &[&str] = &["factor", "isprime"];
 
-/// Most digits of an integer inside [`NUMBER_HEAVY`] functions.
-const MAX_HEAVY_DIGITS: usize = 12;
+/// Least number a [`NUMBER_HEAVY`] function refuses: 13 digits.
+const MAX_HEAVY: f64 = 1e12;
 
-/// Most digits of an integer in an exponent or before `!`.
-const MAX_SMALL_DIGITS: usize = 4;
+/// Most exponent over a base of numbers only, and most number before `!`.
+const MAX_EXPONENT: f64 = 9999.0;
+
+/// Most exponent over a base with a name in it (`expand((x+1)^99)`).
+const MAX_SYMBOLIC_EXPONENT: f64 = 99.0;
+
+/// Most digits of a power of numbers only.
+const MAX_POWER_DIGITS: f64 = 10_000.0;
+
+/// Most keys pressed between two screenshots.
+const KEYS_A_CALL: usize = 20;
+/// Most rows typing may change: the entry line, with room for a raised exponent.
+const ENTRY_BAND: usize = 40;
+/// Least share of the screen that changes when the Scratchpad opens over the home screen.
+const APP_OPENED: f64 = 0.2;
+/// Most share of the screen that may differ between the home screen at the start and at the end (the battery icon).
+const SAME_HOME: f64 = 0.01;
+/// How long another program may hold the hardware lock before a call gives up.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+const LOCK_POLL: Duration = Duration::from_millis(100);
+/// How long one request may wait on a calculator that says nothing.
+const SILENCE: Duration = Duration::from_secs(12);
+/// Time past the limit for the one Esc and screenshot of a stop.
+const ESC_TIME: Duration = Duration::from_secs(2);
+/// One key through `nspired`, its pause included.
+const KEY_TIME: Duration = KEY_PAUSE.saturating_add(Duration::from_millis(50));
+/// One screenshot through `nspired`.
+const SHOT_TIME: Duration = Duration::from_millis(500);
 
 /// The config file: `$XDG_CONFIG_HOME/nspire-compute/config.toml`, else `~/.config/…`. A mesh job gets only `HOME`,
 /// `LANG`, `TERM` and `PATH` from shared-compute, so an environment variable would never reach it.
@@ -156,37 +189,40 @@ fn allowed(n: &MathNode) -> Result<(), String> {
 					 a key, draw or change a setting"
 				));
 			}
-			if NUMBER_HEAVY.contains(&lower.as_str()) && args.iter().any(|a| digits(a) > MAX_HEAVY_DIGITS) {
-				return Err(format!(
-					"{name}() of an integer over {MAX_HEAVY_DIGITS} digits could run for minutes"
-				));
+			args.iter().try_for_each(allowed)?;
+			let heavy = |a: &MathNode| !has_symbol(a) && value(a).is_none_or(|v| v.abs() >= MAX_HEAVY);
+			if NUMBER_HEAVY.contains(&lower.as_str()) && args.iter().any(heavy) {
+				return Err(format!("{name}() of a number over 12 digits could run for minutes"));
 			}
-			args.iter().try_for_each(allowed)
+			Ok(())
 		}
 		MathNode::Prefix { op, arg } => match op {
 			PrefixOp::Indirection => Err("# reads a name from text, which could name a program".into()),
 			_ => allowed(arg),
 		},
 		MathNode::Postfix { op, arg } => {
-			if *op == PostfixOp::Factorial && (digits(arg) > MAX_SMALL_DIGITS || !is_number(arg)) {
-				return Err(format!(
-					"! is allowed only after an integer of at most {MAX_SMALL_DIGITS} digits"
-				));
+			allowed(arg)?;
+			let small = !has_symbol(arg) && value(arg).is_some_and(|v| v.abs() <= MAX_EXPONENT);
+			if *op == PostfixOp::Factorial && !small {
+				return Err("! is allowed only after a number of at most 9999".into());
 			}
-			allowed(arg)
+			Ok(())
 		}
 		MathNode::Binary { op, lhs, rhs } => match op {
 			BinaryOp::Store | BinaryOp::Assign => Err("the expression stores a variable".into()),
-			BinaryOp::Pow | BinaryOp::DotPow if digits(rhs) > MAX_SMALL_DIGITS || has_power(rhs) => Err(format!(
-				"a power with an exponent over {MAX_SMALL_DIGITS} digits, or a power in an exponent, could run for \
-				 minutes"
-			)),
 			BinaryOp::With if bounded_solver(lhs, rhs) => {
 				let MathNode::Call { args, .. } = lhs.as_ref() else {
 					return allowed(lhs);
 				};
-				args.iter().try_for_each(allowed)?;
-				allowed(rhs)
+				args.iter().try_for_each(allowed)
+			}
+			BinaryOp::With => Err(
+				"| is allowed only to bound a solver's variable on both sides, as in solve(x^2=2,x)|x>0 and x<9".into(),
+			),
+			BinaryOp::Pow | BinaryOp::DotPow => {
+				allowed(lhs)?;
+				allowed(rhs)?;
+				power(lhs, rhs)
 			}
 			_ => {
 				allowed(lhs)?;
@@ -202,19 +238,46 @@ fn allowed(n: &MathNode) -> Result<(), String> {
 	}
 }
 
-/// Most digits of an integer literal in `n`.
-fn digits(n: &MathNode) -> usize {
-	let mut most = 0;
-	visit(n, &mut |m| {
-		if let MathNode::Number(Number::Integer(i)) = m {
-			most = most.max(i.to_string().len());
-		}
-	});
-	most
+/// Why `base ^ exponent` could run for minutes, if it could. An exponent with a name in it stays symbolic.
+fn power(base: &MathNode, exponent: &MathNode) -> Result<(), String> {
+	const LONG: &str = "this power could run for minutes";
+	if has_power(exponent) {
+		return Err(format!("{LONG}: an exponent holds a power or !"));
+	}
+	if has_symbol(exponent) {
+		return Ok(());
+	}
+	let e = value(exponent).ok_or_else(|| format!("{LONG}: its exponent has no plain value"))?;
+	if has_symbol(base) {
+		return if e.abs() <= MAX_SYMBOLIC_EXPONENT {
+			Ok(())
+		} else {
+			Err(format!("{LONG}: an exponent over 99 on a name"))
+		};
+	}
+	let b = value(base).ok_or_else(|| format!("{LONG}: its base has no plain value"))?;
+	// Digits of the result, in the numerator or the denominator.
+	let digits = if b == 0.0 { 0.0 } else { e.abs() * b.abs().log10().abs() };
+	if !b.is_finite() || e.abs() > MAX_EXPONENT || digits > MAX_POWER_DIGITS {
+		return Err(format!("{LONG}: an exponent over 9999, or a result over 10000 digits"));
+	}
+	Ok(())
 }
 
-fn is_number(n: &MathNode) -> bool {
-	matches!(n, MathNode::Number(_))
+/// Whether `n` has a name in it: a variable of the handheld, whose value nobody here knows.
+fn has_symbol(n: &MathNode) -> bool {
+	let mut found = false;
+	visit(n, &mut |m| found |= matches!(m, MathNode::Symbol(_)));
+	found
+}
+
+/// The value of `n`, which has no name in it, from Nspire Desktop's numeric evaluator. Called only on parts whose
+/// powers passed [`power`], so it ends quickly.
+fn value(n: &MathNode) -> Option<f64> {
+	match nspire_math::eval::evaluate(n, &NoEnvironment, &DisplaySettings::default()) {
+		Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| !v.is_nan()),
+		_ => None,
+	}
 }
 
 fn has_power(n: &MathNode) -> bool {
@@ -234,7 +297,8 @@ fn has_power(n: &MathNode) -> bool {
 	found
 }
 
-/// Whether `lhs | rhs` is a solver call on a variable that `rhs` bounds from below and from above.
+/// Whether `lhs | rhs` is exactly a solver call on a variable and `rhs` its two bounds: `var>a and var<b`, where `a`
+/// and `b` are plain numbers (either order, `≥` and `≤` too, the variable on either side).
 fn bounded_solver(lhs: &MathNode, rhs: &MathNode) -> bool {
 	let MathNode::Call { name, args } = lhs else {
 		return false;
@@ -242,25 +306,36 @@ fn bounded_solver(lhs: &MathNode, rhs: &MathNode) -> bool {
 	let Some(MathNode::Symbol(var)) = args.get(1) else {
 		return false;
 	};
-	if !SOLVERS.contains(&name.to_lowercase().as_str()) {
+	let MathNode::Binary {
+		op: BinaryOp::And,
+		lhs: first,
+		rhs: second,
+	} = rhs
+	else {
 		return false;
-	}
-	let (mut low, mut high) = (false, false);
-	visit(rhs, &mut |m| {
-		let MathNode::Binary { op, lhs, rhs } = m else {
-			return;
+	};
+	// Some(true): a lower bound; Some(false): an upper bound.
+	let side = |n: &MathNode| {
+		let MathNode::Binary { op, lhs, rhs } = n else {
+			return None;
 		};
 		let is_var = |n: &MathNode| matches!(n, MathNode::Symbol(s) if s == var);
-		let (var_left, var_right) = (is_var(lhs), is_var(rhs));
-		match op {
-			BinaryOp::Gt | BinaryOp::Ge if var_left => low = true,
-			BinaryOp::Gt | BinaryOp::Ge if var_right => high = true,
-			BinaryOp::Lt | BinaryOp::Le if var_left => high = true,
-			BinaryOp::Lt | BinaryOp::Le if var_right => low = true,
-			_ => {}
+		let plain = |n: &MathNode| !has_symbol(n) && value(n).is_some_and(f64::is_finite);
+		let low = match op {
+			BinaryOp::Gt | BinaryOp::Ge => true,
+			BinaryOp::Lt | BinaryOp::Le => false,
+			_ => return None,
+		};
+		if is_var(lhs) && plain(rhs) {
+			Some(low)
+		} else if is_var(rhs) && plain(lhs) {
+			Some(!low)
+		} else {
+			None
 		}
-	});
-	low && high
+	};
+	SOLVERS.contains(&name.to_lowercase().as_str())
+		&& matches!((side(first), side(second)), (Some(a), Some(b)) if a != b)
 }
 
 /// Call `f` on `n` and every node below it.
@@ -355,7 +430,8 @@ fn replay(strokes: &[Stroke]) -> Option<MathNode> {
 	ed.node().ok().flatten()
 }
 
-/// Evaluate `req` on the calculator connected here (`root` lists the USB devices): the answer, or why there is none.
+/// Evaluate `req` on the calculator connected here (`root` lists the USB devices): the answer as an image of the
+/// handheld's answer row, or why there is none.
 pub fn evaluate(req: &Request, root: &Path) -> Reply {
 	let config = config_file();
 	if !config.as_deref().is_some_and(switched_on) {
@@ -368,16 +444,423 @@ pub fn evaluate(req: &Request, root: &Path) -> Reply {
 			format!("the handheld path is off on this machine; its owner turns it on with `{SWITCH} = true` in {at}"),
 		);
 	}
-	if let Err(why) = plan(&req.expr, &req.settings) {
-		return failed(EXPRESSION, why);
+	evaluate_on(req, root, attach)
+}
+
+/// [`evaluate`] once the switch is on: `open` reaches the calculator by a deadline, after every check that needs no
+/// calculator has passed.
+fn evaluate_on(req: &Request, root: &Path, open: impl FnOnce(Instant) -> Result<Box<dyn Handheld>, String>) -> Reply {
+	let typed = match plan(&req.expr, &req.settings).and_then(|s| keys_for(&s)) {
+		Ok(k) => k,
+		Err(why) => return failed(EXPRESSION, why),
+	};
+	let need = needed(typed.len());
+	if need > req.limit {
+		return failed(
+			USAGE,
+			format!(
+				"the handheld needs up to {} s for this expression; give a time limit of at least that",
+				need.as_secs()
+			),
+		);
 	}
 	if !present(root) {
 		return failed(NO_ENGINE, "no TI-Nspire is connected to this machine".into());
 	}
-	failed(
-		NO_ENGINE,
-		"evaluating on the handheld is not available yet; leave out the handheld option to use the engine".into(),
+	let deadline = Instant::now() + req.limit;
+	let mut handheld = match open(deadline) {
+		Ok(h) => h,
+		Err(why) => return failed(NO_ENGINE, why),
+	};
+	let mut opened = None;
+	let outcome = run(handheld.as_mut(), &typed, &PACE, deadline, &mut opened);
+	drop(handheld);
+	// Every run keeps the Scratchpad as A opened it: the reference a check of its empty entry line needs.
+	if let Some(png) = opened.and_then(|s| s.to_png().ok()) {
+		keep("scratchpad", &png);
+	}
+	match outcome {
+		Ok(done) => {
+			let (image, path) = keep("answer", &done.png);
+			Reply {
+				image,
+				note: done.late.map(|s| stopped(&s).1),
+				path,
+				..Reply::default()
+			}
+		}
+		Err(stop) => {
+			let (image, why) = stopped(&stop);
+			Reply {
+				image,
+				..failed(NO_ENGINE, why)
+			}
+		}
+	}
+}
+
+/// How long the whole sequence may take for `typed` keys at the driver's pace: every key, the screenshots between
+/// them and the wait for the answer.
+fn needed(typed: usize) -> Duration {
+	let keys = typed + 3;
+	let shots = 2 * typed.div_ceil(KEYS_A_CALL) + 7;
+	KEY_TIME * keys as u32 + SHOT_TIME * shots as u32 + PACE.answer
+}
+
+/// The keys for `strokes`.
+fn keys_for(strokes: &[Stroke]) -> Result<Vec<Key>, String> {
+	strokes
+		.iter()
+		.map(|s| match s {
+			Stroke::Right => Ok(keys::RIGHT),
+			Stroke::Char('−') => Ok(keys::NEG),
+			Stroke::Char(c) => keys::for_char(*c).ok_or_else(|| format!("the keypad has no key for {c:?}")),
+		})
+		.collect()
+}
+
+/// The hardware lock every tool of the driver takes: `$NSPIRE_HW_LOCK`, else `nspire-hw.lock` in the runtime folder.
+fn lock_path() -> PathBuf {
+	std::env::var_os("NSPIRE_HW_LOCK").map_or_else(
+		|| {
+			nspired::runtime_dir()
+				.unwrap_or_else(std::env::temp_dir)
+				.join("nspire-hw.lock")
+		},
+		PathBuf::from,
 	)
+}
+
+/// The lock at `path`, as `flock` takes it, waiting at most `wait`. Released when the file closes.
+fn take_lock(path: &Path, wait: Duration) -> Result<File, String> {
+	let file = File::options()
+		.create(true)
+		.truncate(false)
+		.write(true)
+		.open(path)
+		.map_err(|e| e.to_string())?;
+	let end = Instant::now() + wait;
+	loop {
+		match file.try_lock() {
+			Ok(()) => return Ok(file),
+			Err(TryLockError::WouldBlock) if Instant::now() < end => std::thread::sleep(LOCK_POLL),
+			Err(TryLockError::WouldBlock) => return Err(format!("still held after {} s", wait.as_secs())),
+			Err(TryLockError::Error(e)) => return Err(e.to_string()),
+		}
+	}
+}
+
+/// The calculator under the hardware lock, through `nspired` only: never USB directly, where another program could
+/// hold it. Requests stop at `deadline` (with time for one Esc) or after [`SILENCE`].
+fn attach(deadline: Instant) -> Result<Box<dyn Handheld>, String> {
+	let path = lock_path();
+	let lock = take_lock(&path, LOCK_WAIT)
+		.map_err(|e| format!("another program is using the calculator ({}: {e})", path.display()))?;
+	let socket = nspired::socket_path().ok_or("nspired is not running here; the handheld path uses only nspired")?;
+	let mut client = Client::open(&socket, &Selector::Any).map_err(|e| format!("nspired: {e}"))?;
+	let end = deadline + ESC_TIME;
+	client.set_cancel(Some(Arc::new(move |quiet| quiet >= SILENCE || Instant::now() >= end)));
+	Ok(Box::new(Locked { client, _lock: lock }))
+}
+
+/// The daemon's client, holding the hardware lock until it is dropped.
+struct Locked {
+	client: Client,
+	_lock: File,
+}
+
+/// `png` as base64 for `--json`, and where it was saved on this machine.
+fn keep(what: &str, png: &[u8]) -> (Option<String>, Option<String>) {
+	let dir = nspired::runtime_dir()
+		.unwrap_or_else(std::env::temp_dir)
+		.join("nspire-compute");
+	let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+	let path = dir.join(format!("{what}-{secs}-{}.png", std::process::id()));
+	let saved = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, png));
+	(Some(base64(png)), saved.ok().map(|()| path.display().to_string()))
+}
+
+/// The screenshot of `stop` as base64, and its reason naming where the screenshot was saved.
+fn stopped(stop: &Stop) -> (Option<String>, String) {
+	match &stop.png {
+		Some(png) => {
+			let (image, path) = keep("stop", png);
+			let at = path.map_or_else(String::new, |p| format!(" (screenshot: {p})"));
+			(image, format!("the handheld stopped at {}{at}", stop.why))
+		}
+		None => (None, format!("the handheld stopped at {}", stop.why)),
+	}
+}
+
+/// Standard base64 with padding.
+fn base64(bytes: &[u8]) -> String {
+	const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+	for chunk in bytes.chunks(3) {
+		let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+		let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+		for i in 0..4 {
+			out.push(if i <= chunk.len() {
+				char::from(TABLE[(n >> (18 - 6 * i)) as usize & 63])
+			} else {
+				'='
+			});
+		}
+	}
+	out
+}
+
+/// What the sequence uses of a calculator: its keys and its screen.
+pub trait Handheld {
+	/// Press one key, at the driver's pace.
+	fn key(&mut self, key: Key) -> Result<(), String>;
+	/// Capture the screen.
+	fn shot(&mut self) -> Result<Screenshot, String>;
+}
+
+impl Handheld for Locked {
+	fn key(&mut self, key: Key) -> Result<(), String> {
+		self.client.send_key(key).map_err(|e| e.to_string())
+	}
+
+	fn shot(&mut self) -> Result<Screenshot, String> {
+		self.client.screenshot().map_err(|e| e.to_string())
+	}
+}
+
+/// How the sequence waits for the screen.
+#[derive(Clone, Copy, Debug)]
+pub struct Pace {
+	/// Time between two looks at a screen that is still changing.
+	pub poll: Duration,
+	/// Most time a key's effect may take to show and hold still.
+	pub settle: Duration,
+	/// Most time the answer may take after Enter.
+	pub answer: Duration,
+}
+
+/// The pace on a real handheld.
+pub const PACE: Pace = Pace {
+	poll: Duration::from_millis(250),
+	settle: Duration::from_secs(3),
+	answer: Duration::from_secs(10),
+};
+
+/// A finished sequence: the answer rows as a PNG, and what was wrong once the answer had come, if anything.
+pub struct Done {
+	/// The rows that changed when Enter was pressed: the entry and its answer.
+	pub png: Vec<u8>,
+	/// The stop after the answer: the home screen at the end did not match the one at the start.
+	pub late: Option<Stop>,
+}
+
+/// Why the sequence stopped: the step and the reason, and the screen after its one Esc.
+pub struct Stop {
+	/// The step and what was wrong.
+	pub why: String,
+	/// The last screenshot, as PNG.
+	pub png: Option<Vec<u8>>,
+}
+
+/// Type `typed` into the Scratchpad and press Enter, checking a screenshot after every step. Step 1 must find the
+/// home screen; any later surprise ends the sequence with one Esc and one screenshot ([`halt`]). The keys are A
+/// (Scratchpad Calculate), `typed` at most [`KEYS_A_CALL`] between two screenshots, Enter, then Home. `opened` gets
+/// the Scratchpad as A opened it.
+pub fn run(
+	h: &mut dyn Handheld,
+	typed: &[Key],
+	pace: &Pace,
+	deadline: Instant,
+	opened: &mut Option<Screenshot>,
+) -> Result<Done, Stop> {
+	let start = h.shot().map_err(|e| Stop {
+		why: format!("step 1, the first screenshot: {e}"),
+		png: None,
+	})?;
+	if !is_home(&start) {
+		// Nothing of ours is open: no key, not even Esc, which could act on the owner's own dialog.
+		return Err(Stop {
+			why: "step 1: the handheld does not show the home screen with no dialog; no key was pressed".into(),
+			png: start.to_png().ok(),
+		});
+	}
+	let app = press(h, &[keys::A], &start, pace, pace.settle, "step 2, A")?;
+	*opened = Some(app.clone());
+	if is_home(&app) || share_changed(&start, &app) < APP_OPENED {
+		return Err(halt(h, "step 2: A did not open the Scratchpad"));
+	}
+	// Whether the entry line is empty is not checked yet: that needs a screenshot of a real Scratchpad.
+	let mut last = app;
+	for chunk in typed.chunks(KEYS_A_CALL) {
+		let now = press(h, chunk, &last, pace, pace.settle, "step 3, typing")?;
+		if !rows_changed(&last, &now).is_some_and(|(top, bottom)| bottom - top < ENTRY_BAND) {
+			return Err(halt(h, "step 3: typing changed more than the entry line"));
+		}
+		last = now;
+	}
+	if Instant::now() + pace.answer > deadline {
+		return Err(halt(
+			h,
+			"step 4: too little of the time limit is left to wait for the answer; nothing was entered",
+		));
+	}
+	let shown = press(h, &[keys::ENTER], &last, pace, pace.answer, "step 4, the answer")?;
+	let Some((top, bottom)) = rows_changed(&last, &shown) else {
+		return Err(halt(h, "step 4: Enter changed nothing"));
+	};
+	// The answer stays a picture: reading it as text needs a glyph table made from real shots of every glyph, worth it
+	// once agents call the handheld often enough that reading images holds them up.
+	let Ok(png) = crop(&shown, top, bottom).to_png() else {
+		return Err(halt(h, "step 4: the answer rows could not be encoded"));
+	};
+	let late = match press(h, &[keys::HOME], &shown, pace, pace.settle, "step 5, Home") {
+		Ok(end) if is_home(&end) && share_changed(&start, &end) <= SAME_HOME => None,
+		// The home screen, but not as at the start (a moved selection): reported with no key, as in step 1.
+		Ok(end) if is_home(&end) => Some(Stop {
+			why: "step 5: the home screen at the end differs from the one at the start; no key was pressed".into(),
+			png: end.to_png().ok(),
+		}),
+		Ok(_) => Some(halt(h, "step 5: Home did not show the home screen")),
+		Err(stop) => Some(stop),
+	};
+	Ok(Done { png, late })
+}
+
+/// Press `keys`, then wait at most `within` for the screen to differ from `before` and hold still.
+fn press(
+	h: &mut dyn Handheld,
+	keys: &[Key],
+	before: &Screenshot,
+	pace: &Pace,
+	within: Duration,
+	step: &str,
+) -> Result<Screenshot, Stop> {
+	for &k in keys {
+		if let Err(e) = h.key(k) {
+			return Err(halt(h, &format!("{step}: {e}")));
+		}
+	}
+	match settle(h, before, pace, within) {
+		Ok(Some(now)) => Ok(now),
+		Ok(None) => Err(halt(
+			h,
+			&format!(
+				"{step}: the screen did not change and hold still within {} s",
+				within.as_secs()
+			),
+		)),
+		Err(e) => Err(halt(h, &format!("{step}: {e}"))),
+	}
+}
+
+/// The standing rule after a surprise: one Esc, one screenshot, no further key.
+fn halt(h: &mut dyn Handheld, why: &str) -> Stop {
+	let esc = h.key(keys::ESC);
+	let png = h.shot().ok().and_then(|s| s.to_png().ok());
+	let why = match esc {
+		Ok(()) => format!("{why}; Esc was pressed once"),
+		Err(e) => format!("{why}; Esc failed: {e}"),
+	};
+	Stop { why, png }
+}
+
+/// The screen once it differs from `before` and two looks in a row agree, or `None` after `within`.
+fn settle(
+	h: &mut dyn Handheld,
+	before: &Screenshot,
+	pace: &Pace,
+	within: Duration,
+) -> Result<Option<Screenshot>, String> {
+	let end = Instant::now() + within;
+	let mut last: Option<Screenshot> = None;
+	loop {
+		let now = h.shot()?;
+		if now.rgb != before.rgb && last.as_ref().is_some_and(|l| l.rgb == now.rgb) {
+			return Ok(Some(now));
+		}
+		if Instant::now() >= end {
+			return Ok(None);
+		}
+		last = Some(now);
+		std::thread::sleep(pace.poll);
+	}
+}
+
+type Rgb = (u8, u8, u8);
+
+/// The seven app tiles of a CX II home screen on OS 6.4, as a capture of the real handheld shows them: 34 px squares
+/// at x = 23 + 40 i, y = 171, in these colours.
+const TILES: [Rgb; 7] = [
+	(132, 134, 156),
+	(99, 178, 231),
+	(41, 97, 181),
+	(0, 166, 156),
+	(198, 77, 156),
+	(255, 170, 66),
+	(148, 203, 33),
+];
+
+/// Whether `s` is the home screen with no dialog: every app tile in place, and the gap between the two menu columns
+/// (x = 150) dark from top to bottom, where a dialog would cover it.
+pub fn is_home(s: &Screenshot) -> bool {
+	(s.width, s.height) == (320, 240)
+		&& TILES.iter().enumerate().all(|(i, &c)| {
+			let x = 23 + 40 * i;
+			[(4, 4), (29, 4), (4, 29), (29, 29)]
+				.iter()
+				.all(|&(dx, dy)| near(pixel(s, x + dx, 171 + dy), c))
+		})
+		&& [60, 100, 140].iter().all(|&y| near(pixel(s, 150, y), (0, 0, 0)))
+}
+
+fn pixel(s: &Screenshot, x: usize, y: usize) -> Rgb {
+	let i = 3 * (y * usize::from(s.width) + x);
+	match s.rgb.get(i..i + 3) {
+		Some(&[r, g, b]) => (r, g, b),
+		_ => (0, 0, 0),
+	}
+}
+
+fn near(a: Rgb, b: Rgb) -> bool {
+	a.0.abs_diff(b.0) <= 24 && a.1.abs_diff(b.1) <= 24 && a.2.abs_diff(b.2) <= 24
+}
+
+/// The first and last row that differ between `a` and `b`; every row when their sizes differ.
+fn rows_changed(a: &Screenshot, b: &Screenshot) -> Option<(usize, usize)> {
+	if (a.width, a.height) != (b.width, b.height) {
+		return Some((0, usize::from(b.height).saturating_sub(1)));
+	}
+	let row = 3 * usize::from(a.width);
+	let differ: Vec<usize> = a
+		.rgb
+		.chunks(row.max(1))
+		.zip(b.rgb.chunks(row.max(1)))
+		.enumerate()
+		.filter(|(_, (x, y))| x != y)
+		.map(|(i, _)| i)
+		.collect();
+	Some((*differ.first()?, *differ.last()?))
+}
+
+/// The share of pixels that differ between `a` and `b` (1 when their sizes differ).
+fn share_changed(a: &Screenshot, b: &Screenshot) -> f64 {
+	if a.rgb.len() != b.rgb.len() || a.rgb.is_empty() {
+		return 1.0;
+	}
+	let differ = a.rgb.chunks(3).zip(b.rgb.chunks(3)).filter(|(x, y)| x != y).count();
+	differ as f64 / (a.rgb.len() / 3) as f64
+}
+
+/// Rows `top` to `bottom` of `s`, with two rows of margin.
+fn crop(s: &Screenshot, top: usize, bottom: usize) -> Screenshot {
+	let top = top.saturating_sub(2);
+	let bottom = (bottom + 2).min(usize::from(s.height).saturating_sub(1));
+	let row = 3 * usize::from(s.width);
+	Screenshot {
+		width: s.width,
+		height: u16::try_from(bottom + 1 - top).unwrap_or(s.height),
+		rgb: s.rgb.get(top * row..(bottom + 1) * row).unwrap_or_default().to_vec(),
+	}
 }
 
 #[cfg(test)]
@@ -490,10 +973,21 @@ mod tests {
 			("solve(x^2=2,x)", "bound"),
 			("zeros(x^2-2,x)|x>0", "bound"),
 			("factor(1234567890123)", "digits"),
+			("factor(10^40+1)", "digits"),
+			("isPrime(0h7FFFFFFFFFFFFFFF)", "digits"),
+			("factor(n)|n=10^30+1", "|"),
+			("2^n|n=10^9", "|"),
+			("solve(x^2=2,x)|x>0 or x<9", "|"),
+			("solve(x^2=2,x)|x>0 and y<9", "|"),
 			("2^99999", "exponent"),
+			("2^(9999*9999)", "exponent"),
+			("2^0hFFFFFFF", "exponent"),
+			("(9^999)^999", "minutes"),
+			("expand((x+1)^9999)", "name"),
 			("9^9^9", "exponent"),
 			("2^(3!)", "exponent"),
 			("100000!", "!"),
+			("(10^5)!", "!"),
 			("n!", "!"),
 			("[[1,2][3,4]]", "matrix"),
 			("1+", "Error"),
@@ -503,13 +997,281 @@ mod tests {
 		}
 		assert!(planned("solve(x^2=2,x)|x>0 and x<9").is_ok());
 		assert!(planned("factor(x^2-1)").is_ok());
-		assert!(planned("factor(123456789012)").is_ok());
-		assert!(planned("5!").is_ok());
+		for ok in [
+			"factor(123456789012)",
+			"5!",
+			"2^100",
+			"(1/2)^20",
+			"0^5",
+			"x^2",
+			"2^x",
+			"expand((x+1)^5)",
+			"solve(x^2=2,x)|9>x and x≥0",
+		] {
+			assert!(planned(ok).is_ok(), "{ok}: {:?}", planned(ok));
+		}
 		let degree = DisplaySettings {
 			angle: nspire_math::format::AngleMode::Degree,
 			..DisplaySettings::default()
 		};
 		assert!(plan("sin(30)", &degree).is_err_and(|e| e.contains("--angle")));
 		assert!(planned(&format!("{}1", "1+".repeat(30))).is_err_and(|e| e.contains("keys")));
+	}
+
+	// The sequence against nspire-driver's simulated CX II-T CAS: keys and screenshots go over its link protocol.
+	// The simulator has no Scratchpad, so each key sets the next screen from a script; the screens are drawn here
+	// from the facts in `TILES`, never copied from TI.
+
+	use nspire_link::{Device, Options};
+	use nspire_sim::{Model, Screen, SimCalculator};
+
+	fn home() -> Screen {
+		let mut s = Screen::new(320, 240, 16);
+		s.fill_rect(0, 0, 320, 26, (49, 52, 49));
+		for (i, &c) in TILES.iter().enumerate() {
+			s.fill_rect(23 + 40 * i, 171, 34, 34, c);
+		}
+		s
+	}
+
+	/// A Scratchpad: a block on the entry line per typed key, and after Enter an answer below it.
+	fn scratchpad(typed: usize, entered: bool) -> Screen {
+		let mut s = Screen::new(320, 240, 16);
+		s.fill_rect(0, 0, 320, 26, (49, 52, 49));
+		s.fill_rect(0, 26, 320, 214, (255, 255, 255));
+		for i in 0..typed {
+			s.fill_rect(4 + 7 * i, 32, 6, 10, (0, 0, 0));
+		}
+		if entered {
+			s.fill_rect(280, 46, 30, 10, (0, 0, 0));
+		}
+		s
+	}
+
+	/// The handheld as the design expects it: A opens the Scratchpad, typed keys show, Enter answers, Home goes home.
+	fn expected(keys: &[Key]) -> Screen {
+		match keys.last() {
+			None => home(),
+			Some(&k) if k == keys::HOME => home(),
+			Some(_) => {
+				let entered = keys.contains(&keys::ENTER);
+				scratchpad(keys.len() - 1 - usize::from(entered), entered)
+			}
+		}
+	}
+
+	struct Scripted {
+		dev: Device<SimCalculator>,
+		sim: SimCalculator,
+		screen: fn(&[Key]) -> Screen,
+	}
+
+	impl Handheld for Scripted {
+		fn key(&mut self, key: Key) -> Result<(), String> {
+			self.dev.send_key(key).map_err(|e| e.to_string())?;
+			self.sim.set_screen((self.screen)(&self.sim.keys()));
+			Ok(())
+		}
+
+		fn shot(&mut self) -> Result<Screenshot, String> {
+			self.dev.screenshot().map_err(|e| e.to_string())
+		}
+	}
+
+	fn scripted(screen: fn(&[Key]) -> Screen) -> Scripted {
+		let sim = SimCalculator::new(Model::NspireCx2TCas.profile());
+		sim.set_screen(screen(&[]));
+		let dev = Device::connect_with(sim.open().expect("opens"), Options::default()).expect("connects");
+		Scripted { dev, sim, screen }
+	}
+
+	const FAST: Pace = Pace {
+		poll: Duration::from_millis(1),
+		settle: Duration::from_secs(2),
+		answer: Duration::from_secs(2),
+	};
+
+	fn typed_keys(expr: &str) -> Vec<Key> {
+		keys_for(&plan(expr, &DisplaySettings::default()).expect("allowed")).expect("typeable")
+	}
+
+	fn later() -> Instant {
+		Instant::now() + Duration::from_secs(60)
+	}
+
+	#[test]
+	fn one_plus_one_is_these_keys_and_an_answer_image() {
+		let mut h = scripted(expected);
+		let mut opened = None;
+		let done = run(&mut h, &typed_keys("1+1"), &FAST, later(), &mut opened)
+			.map_err(|s| s.why)
+			.expect("answered");
+		assert!(done.late.is_none());
+		let k = keys::LEFT_PAREN;
+		assert_eq!(
+			h.sim.keys(),
+			[
+				keys::A,
+				keys::S,
+				keys::T,
+				keys::R,
+				keys::I,
+				keys::N,
+				keys::G,
+				k,
+				keys::ONE,
+				keys::PLUS,
+				keys::ONE,
+				keys::RIGHT_PAREN,
+				keys::ENTER,
+				keys::HOME
+			]
+		);
+		assert_eq!(h.sim.key_bursts(), 0, "keys went faster than the driver's pace");
+		assert!(done.png.starts_with(b"\x89PNG"));
+		assert!(
+			opened.is_some_and(|s| !is_home(&s)),
+			"the Scratchpad as A opened it is kept"
+		);
+		// The answer rows only: the answer block (10 rows) and two rows of margin on each side.
+		assert_eq!(&done.png[16..24], &[0, 0, 1, 64, 0, 0, 0, 14]);
+		// Exponents and fractions are left with Right.
+		assert_eq!(
+			typed_keys("x^2")[7..],
+			[keys::X, keys::POWER, keys::TWO, keys::RIGHT, keys::RIGHT_PAREN]
+		);
+		assert_eq!(typed_keys("-2")[7], keys::NEG);
+
+		// Back home with the selection moved: the answer stands, the difference is reported, and no Esc follows.
+		let mut h = scripted(|keys| {
+			let mut s = expected(keys);
+			if keys.contains(&keys::HOME) {
+				s.fill_rect(167, 140, 143, 13, (33, 121, 206));
+			}
+			s
+		});
+		let done = run(&mut h, &typed_keys("1+1"), &FAST, later(), &mut None)
+			.map_err(|s| s.why)
+			.expect("answered");
+		let late = done.late.expect("reported");
+		assert!(
+			late.why.starts_with("step 5") && late.why.contains("no key"),
+			"{}",
+			late.why
+		);
+		assert_eq!(h.sim.keys().last(), Some(&keys::HOME));
+	}
+
+	#[test]
+	fn a_surprise_stops_the_sequence_after_one_esc() {
+		// A opens nothing.
+		let mut h = scripted(|_| home());
+		let stop = run(&mut h, &typed_keys("1+1"), &FAST, later(), &mut None)
+			.err()
+			.expect("stopped");
+		assert_eq!(h.sim.keys(), [keys::A, keys::ESC]);
+		assert!(
+			stop.why.starts_with("step 2") && stop.why.contains("Esc was pressed once"),
+			"{}",
+			stop.why
+		);
+		assert!(stop.png.is_some());
+
+		// A dialog covers the screen while typing.
+		let mut h = scripted(|keys| {
+			let mut s = expected(keys);
+			if keys.len() > 3 {
+				s.fill_rect(40, 60, 240, 120, (200, 200, 200));
+			}
+			s
+		});
+		let typed = typed_keys("1+1");
+		let stop = run(&mut h, &typed, &FAST, later(), &mut None).err().expect("stopped");
+		let mut want = vec![keys::A];
+		want.extend(&typed);
+		want.push(keys::ESC);
+		assert_eq!(h.sim.keys(), want);
+		assert!(stop.why.starts_with("step 3"), "{}", stop.why);
+
+		// Not the home screen at the start: no key at all, not even Esc.
+		let mut h = scripted(|keys| scratchpad(keys.len(), false));
+		let stop = run(&mut h, &typed, &FAST, later(), &mut None).err().expect("stopped");
+		assert!(h.sim.keys().is_empty());
+		assert!(stop.why.starts_with("step 1"), "{}", stop.why);
+
+		// No answer within the wait: one Esc after Enter.
+		let mut h = scripted(|keys| {
+			let typed = keys.iter().filter(|&&k| k != keys::ENTER && k != keys::A).count();
+			scratchpad(typed, false)
+		});
+		h.sim.set_screen(home());
+		let stop = run(&mut h, &typed, &FAST, later(), &mut None).err().expect("stopped");
+		assert_eq!(h.sim.keys().last(), Some(&keys::ESC));
+		assert_eq!(h.sim.keys()[h.sim.keys().len() - 2], keys::ENTER);
+		assert!(stop.why.starts_with("step 4"), "{}", stop.why);
+
+		// Too little time left for the answer: no Enter.
+		let mut h = scripted(expected);
+		let stop = run(
+			&mut h,
+			&typed,
+			&FAST,
+			Instant::now() + Duration::from_millis(500),
+			&mut None,
+		)
+		.err()
+		.expect("stopped");
+		assert!(!h.sim.keys().contains(&keys::ENTER));
+		assert!(stop.why.starts_with("step 4"), "{}", stop.why);
+	}
+
+	#[test]
+	fn refusals_send_no_key() {
+		let root = std::env::temp_dir().join(format!("nspire-compute-refusals-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&root);
+		device(&root, "1-9.1", "0451", "e012");
+		let request = |expr: &str, limit: u64| Request {
+			expr: expr.into(),
+			settings: DisplaySettings::default(),
+			limit: Duration::from_secs(limit),
+			json: true,
+			handheld: true,
+		};
+		for (expr, limit, exit) in [("5→a", 30, EXPRESSION), ("prog1()", 30, EXPRESSION), ("1+1", 1, USAGE)] {
+			let h = scripted(expected);
+			let sim = h.sim.clone();
+			let reply = evaluate_on(&request(expr, limit), &root, move |_| Ok(Box::new(h)));
+			assert_eq!(reply.exit, exit, "{expr}: {reply:?}");
+			assert!(sim.keys().is_empty(), "{expr}");
+		}
+		// No calculator on USB: nothing is opened.
+		let _ = std::fs::remove_dir_all(&root);
+		let reply = evaluate_on(&request("1+1", 30), &root, |_| Err("opened".into()));
+		assert!(reply.error.is_some_and(|e| e.starts_with("no TI-Nspire")));
+	}
+
+	#[test]
+	fn base64_is_the_standard_one() {
+		for (bytes, text) in [
+			(&b""[..], ""),
+			(b"M", "TQ=="),
+			(b"Ma", "TWE="),
+			(b"Man", "TWFu"),
+			(b"\xff\xfe", "//4="),
+		] {
+			assert_eq!(base64(bytes), text);
+		}
+	}
+
+	#[test]
+	fn the_hardware_lock_is_shared_with_flock() {
+		let dir = std::env::temp_dir().join(format!("nspire-compute-lock-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("folder");
+		let path = dir.join("nspire-hw.lock");
+		let held = take_lock(&path, Duration::ZERO).expect("free");
+		assert!(take_lock(&path, Duration::from_millis(200)).is_err_and(|e| e.contains("still held")));
+		drop(held);
+		assert!(take_lock(&path, Duration::ZERO).is_ok());
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

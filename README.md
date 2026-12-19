@@ -15,6 +15,8 @@ TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on t
 - Expensive calculations go to the best free machine of a [shared-compute](https://github.com/MattFor/shared-compute)
   mesh, and run here when there is no mesh.
 - Angle, exact or approximate, and display digits as on the handheld; a time limit on every calculation.
+- Optional: a real TI-Nspire computes the answer in its Scratchpad, when the owner of the machine it is plugged into
+  turns that on. The answer comes back as an image of the handheld's screen.
 - An expression reaches the other machine as one argument. No shell reads it, and it never runs as Giac code.
 
 TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI.
@@ -27,6 +29,7 @@ Linux, Rust 1.92 or newer, and `giac` (Void: `xbps-install giac`; Ubuntu: `apt i
 
 ```sh
 git clone https://github.com/MattFor/nspire-desktop
+git clone https://github.com/MattFor/nspire-driver
 git clone https://github.com/MattFor/nspire-compute
 cargo install --locked --path nspire-compute
 ```
@@ -45,8 +48,8 @@ The agent skill: [skills/nspire-compute](skills/nspire-compute/SKILL.md).
 
 ## Building
 
-`cargo build --release`, then `cargo test`, with nspire-desktop checked out next to this repo. The symbolic tests
-say they were skipped when `giac` is missing.
+`cargo build --release`, then `cargo test`, with nspire-desktop and nspire-driver checked out next to this repo. The
+symbolic tests say they were skipped when `giac` is missing. No test reaches a real calculator.
 
 <!-- TODO(user): ## Disclosure, in your own words, if you choose to add one. -->
 

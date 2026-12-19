@@ -14,13 +14,14 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# The engine crates are path dependencies on ../nspire-desktop, so both repos are checked out side by side.
+# The engine crates are path dependencies on ../nspire-desktop and the handheld's on ../nspire-driver, so the three
+# repos are checked out side by side. NSPIRE_DESKTOP_TOKEN must read both private repos.
 defaults:
   run:
     working-directory: nspire-compute
 
 jobs:
-  # Builds with the newest Rust (the runner's stable); the test job builds with the oldest supported one.
+  # Builds with the newest Rust (the runner's stable); the test job tests with the oldest supported one and stable.
   lint:
     name: Lint
     runs-on: ubuntu-24.04
@@ -34,6 +35,12 @@ jobs:
         with:
           repository: MattFor/nspire-desktop
           path: nspire-desktop
+          token: ${{ secrets.NSPIRE_DESKTOP_TOKEN || github.token }}
+
+      - uses: actions/checkout@v7
+        with:
+          repository: MattFor/nspire-driver
+          path: nspire-driver
           token: ${{ secrets.NSPIRE_DESKTOP_TOKEN || github.token }}
 
       - name: Rustfmt
@@ -51,9 +58,9 @@ jobs:
           arguments: --all-features --config nspire-compute/deny.toml
 
   test:
-    name: Tests (1.92)
+    name: Tests (1.92 and stable)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,6 +70,12 @@ jobs:
         with:
           repository: MattFor/nspire-desktop
           path: nspire-desktop
+          token: ${{ secrets.NSPIRE_DESKTOP_TOKEN || github.token }}
+
+      - uses: actions/checkout@v7
+        with:
+          repository: MattFor/nspire-driver
+          path: nspire-driver
           token: ${{ secrets.NSPIRE_DESKTOP_TOKEN || github.token }}
 
       - name: Giac
@@ -76,3 +89,7 @@ jobs:
 
       - name: Tests
         run: cargo test --locked
+
+      - name: Tests (stable)
+        # Same job, so no second runner start and checkout.
+        run: cargo +stable test --locked

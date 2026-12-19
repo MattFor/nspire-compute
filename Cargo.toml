@@ -18,6 +18,10 @@ publish = false
 # Path dependencies on the desktop workspace, checked out next to this repo (see README, Building).
 nspire-cas = { path = "../nspire-desktop/crates/nspire-cas" }
 nspire-math = { path = "../nspire-desktop/crates/nspire-math" }
+# The handheld path: keys and screenshots through the nspired daemon (client side only), from the driver workspace
+# checked out next to this repo.
+nspire-link = { path = "../nspire-driver/crates/nspire-link" }
+nspired = { path = "../nspire-driver/crates/nspired", default-features = false }
 rmcp = { version = "3.11.0", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
@@ -25,6 +29,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt", "io-std", "io-util", "process", "time"] }
 
 [dev-dependencies]
+nspire-sim = { path = "../nspire-driver/crates/nspire-sim" }
 rmcp = { version = "3.11.0", default-features = false, features = ["client", "transport-child-process"] }
 
 [lints.rust]

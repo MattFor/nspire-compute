@@ -5,9 +5,9 @@ use std::process::{ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
-use rmcp::{Json, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
+use rmcp::{RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
@@ -32,7 +32,8 @@ const HANDHELD_CAP: &str = "device/nspire";
 
 const INSTRUCTIONS: &str = "One tool, calculate: TI-Nspire CX CAS answers in the handheld's own forms, computed by \
 	Nspire Desktop's engine on the best free machine of the shared-compute mesh (or here). Use it for exact algebra, \
-	calculus, equation solving, matrices, statistics and finance, and to check what a TI-Nspire would answer.";
+	calculus, equation solving, matrices, statistics and finance, and to check what a TI-Nspire would answer. With \
+	where \"handheld\", a real TI-Nspire computes it and the answer is an image of its screen.";
 
 /// The MCP server: no state of its own; each call is a fresh problem.
 #[derive(Clone)]
@@ -53,16 +54,17 @@ struct CalculateArgs {
 	/// Time limit in seconds, 1 to 45 (default 30).
 	timeout: Option<u64>,
 	/// Where to compute: "auto" (default: the best free machine of the shared-compute mesh, else this one), "here"
-	/// (this machine) or "handheld" (the TI-Nspire on whichever machine it is plugged into; not available yet: the
-	/// call says which machine has one, then refuses).
+	/// (this machine) or "handheld" (the real TI-Nspire on whichever machine it is plugged into, if its owner turned
+	/// that on: it types the expression into its Scratchpad, and the answer is an image of the answer rows).
 	#[serde(rename = "where")]
 	place: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 struct Answer {
-	/// The answer as the handheld shows it.
-	answer: String,
+	/// The answer as the handheld shows it; none from the handheld itself, whose answer is the image.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	answer: Option<String>,
 	/// The answer with 14 significant digits, when that differs.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	full: Option<String>,
@@ -71,9 +73,13 @@ struct Answer {
 	cut_from: Option<usize>,
 	/// The mesh node that computed it, or "here".
 	machine: String,
-	/// Why "auto" computed it here.
+	/// Why "auto" computed it here, or what went wrong on the handheld after its answer had come.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	note: Option<String>,
+	/// The handheld's answer rows: a PNG in base64, sent as an image.
+	#[serde(skip)]
+	#[schemars(skip)]
+	image: Option<String>,
 }
 
 /// One calculation: the `eval` options, the expression, the limit and where.
@@ -195,12 +201,13 @@ fn on_path(program: &str) -> bool {
 /// The answer in `r`, or its error naming the machine.
 fn finish(r: Reply, machine: &str, note: Option<String>) -> Result<Answer, String> {
 	match r.answer {
-		Some(answer) if r.exit == 0 => Ok(Answer {
+		answer if r.exit == 0 && (answer.is_some() || r.image.is_some()) => Ok(Answer {
 			answer,
 			full: r.full,
 			cut_from: r.cut_from,
 			machine: machine.to_owned(),
-			note,
+			note: note.or(r.note),
+			image: r.image,
 		}),
 		_ => {
 			let error = r.error.unwrap_or_else(|| format!("exit {}", r.exit));
@@ -311,24 +318,34 @@ impl Server {
 		               forms (√(2)/2, π/4), solve, factor, expand, derivatives d(), integrals ∫(), limits, \
 		               matrices, statistics, finance. Syntax is TI's. Each call starts with no variables; join \
 		               statements with \":\". By default it runs on the best free machine of the shared-compute \
-		               mesh, and on this machine when the mesh cannot take it.",
-		annotations(title = "Calculate", read_only_hint = true, open_world_hint = false)
+		               mesh, and on this machine when the mesh cannot take it. With where \"handheld\" a real \
+		               TI-Nspire types it into its Scratchpad as string(EXPR): that answer is an image of the \
+		               handheld's answer rows, not text, and the call refuses anything that could store, loop, run a \
+		               program or change a setting.",
+		annotations(title = "Calculate", read_only_hint = false, open_world_hint = false),
+		output_schema = rmcp::handler::server::common::schema_for_output::<Answer>()
 	)]
 	async fn calculate(
 		&self,
 		Parameters(a): Parameters<CalculateArgs>,
 		ctx: RequestContext<RoleServer>,
-	) -> Result<Json<Answer>, String> {
+	) -> Result<CallToolResult, String> {
 		let calc = Calc::new(a)?;
 		// One deadline for the whole call, so it ends before a client's 60 s timeout whatever the mesh does.
 		let deadline = Duration::from_secs(calc.limit) + MESH_MARGIN;
-		tokio::select! {
+		let answer = tokio::select! {
 			r = tokio::time::timeout(deadline, calc.run()) => match r {
-				Ok(r) => r.map(Json),
-				Err(_) => Err(format!("no answer within {} s", deadline.as_secs())),
+				Ok(r) => r?,
+				Err(_) => return Err(format!("no answer within {} s", deadline.as_secs())),
 			},
-			() = ctx.ct.cancelled() => Err("cancelled".into()),
+			() = ctx.ct.cancelled() => return Err("cancelled".into()),
+		};
+		let value = serde_json::to_value(&answer).map_err(|e| e.to_string())?;
+		let mut result = CallToolResult::structured(value);
+		if let Some(png) = answer.image {
+			result.content.push(ContentBlock::image(png, "image/png"));
 		}
+		Ok(result)
 	}
 }
 
@@ -423,6 +440,23 @@ mod tests {
 			})
 			.is_none()
 		);
+	}
+
+	#[test]
+	fn a_handheld_answer_is_an_image() {
+		let r = Reply {
+			image: Some("iVBORw0KGgo=".into()),
+			path: Some("/run/user/1000/nspire-compute/answer-1-2.png".into()),
+			..Reply::default()
+		};
+		let a = finish(r, "pc", None).expect("an answer");
+		assert_eq!(a.image.as_deref(), Some("iVBORw0KGgo="));
+		assert_eq!(
+			serde_json::to_value(&a).expect("serialises"),
+			serde_json::json!({ "machine": "pc" })
+		);
+		// Neither text nor an image: no answer.
+		assert!(finish(Reply::default(), "pc", None).is_err());
 	}
 
 	#[test]

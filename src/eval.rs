@@ -74,6 +74,15 @@ pub struct Reply {
 	/// Why there is no answer.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub error: Option<String>,
+	/// `--handheld`: the handheld's answer rows or, after a stop, its last screen: a PNG in base64.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub image: Option<String>,
+	/// `--handheld`: where that PNG was saved on the machine with the handheld.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub path: Option<String>,
+	/// `--handheld`: what went wrong after the answer had come.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub note: Option<String>,
 }
 
 /// Read the command line after `eval`.
@@ -266,6 +275,14 @@ pub fn main(args: &[String]) -> ExitCode {
 		println!("{answer}");
 		if let Some(len) = reply.cut_from {
 			eprintln!("nspire-compute eval: answer cut at {MAX_ANSWER} of {len} bytes");
+		}
+	} else if reply.exit == 0
+		&& let Some(path) = &reply.path
+	{
+		// A handheld answer is a picture of its answer rows.
+		println!("{path}");
+		if let Some(note) = &reply.note {
+			eprintln!("nspire-compute eval: {note}");
 		}
 	} else if let Some(error) = &reply.error {
 		eprintln!("{error}");

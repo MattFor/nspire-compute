@@ -10,7 +10,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
-# No registry: the engine crates come from nspire-desktop by path, and nspire-desktop publishes none.
+# No registry: the engine crates come from nspire-desktop and nspire-driver by path, and neither publishes any.
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
@@ -40,6 +40,12 @@ jobs:
         with:
           repository: MattFor/nspire-desktop
           path: nspire-desktop
+          token: ${{ secrets.NSPIRE_DESKTOP_TOKEN || github.token }}
+
+      - uses: actions/checkout@v7
+        with:
+          repository: MattFor/nspire-driver
+          path: nspire-driver
           token: ${{ secrets.NSPIRE_DESKTOP_TOKEN || github.token }}
 
       - name: Install the musl toolchain

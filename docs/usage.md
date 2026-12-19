@@ -32,7 +32,7 @@ problem with no variables. Join statements with `:` (`f(x):=x^2:f(3)`).
 | `--digits float\|floatN\|fixN`    | `float6` | Display digits: N is 1 to 12 for Float, 0 to 12 for Fix                  |
 | `--timeout SECS`                  | `30`     | Time limit, 1 to 600 s                                                   |
 | `--json`                          | off      | One JSON object on stdout: `exit`, `answer`, `full`, `cut_from`, `error` |
-| `--handheld`                      | off      | Evaluate on the TI-Nspire connected here: not available yet (below)      |
+| `--handheld`                      | off      | Evaluate on the TI-Nspire connected here, if its owner turned that on    |
 
 The other document settings are TI's defaults: Real, Normal exponent format, Rectangular vectors, Decimal base, SI
 units, CAS on.
@@ -42,7 +42,7 @@ units, CAS on.
 | 0         | The answer is on stdout                                                     |
 | 1         | The expression has an error: TI's message (`Error: Syntax error`) on stderr |
 | 2         | The command line is wrong                                                   |
-| 3         | No engine: `giac` is missing or failed (with `--handheld`: no calculator)   |
+| 3         | No engine: `giac` is missing or failed (with `--handheld`: see below)       |
 | 4         | The time limit ran out                                                      |
 
 `full` holds the answer with 14 significant digits, when that differs from the display. The answer uses Unicode
@@ -80,7 +80,7 @@ It has one tool, `calculate`:
 | `where`      | `auto`   | `auto` (the mesh, else here), `here` or `handheld` (below)    |
 
 The result has `answer`, `full` and `cut_from` as above, `machine` (the mesh node that computed it, or `here`) and
-`note` (why `auto` computed it here). An error in the expression is a tool error with TI's message and the machine.
+`note` (why `auto` computed it here). From the handheld, the answer is an image and there is no `answer` text. An error in the expression is a tool error with TI's message and the machine.
 
 ## On a shared-compute mesh
 
@@ -114,12 +114,89 @@ The probe runs one symbolic entry, so a machine with a missing or broken `giac` 
 ## The handheld
 
 `where: handheld` sends the calculation to the machine that announces a TI-Nspire (`device/nspire`); without
-shared-compute, to this machine. It never falls back to the engine. There, `nspire-compute eval --handheld` looks
-for a calculator on USB, by its IDs in `/sys/bus/usb/devices`, without a word to the calculator. Evaluating on
-the handheld itself is not built yet: the call says whether that machine has a calculator, then refuses with exit
-code 3.
+shared-compute, to this machine. It never falls back to the engine. There, `nspire-compute eval --handheld` types the
+expression into the calculator's Scratchpad and returns a picture of the answer. Use it for TI's own answer, not for
+speed: the engine is faster.
 
-The capability, in the `config.toml` of each machine a calculator may be plugged into:
+### Off by default twice
+
+1. The owner of the machine with the calculator turns it on: the line `handheld = true` in
+   `~/.config/nspire-compute/config.toml` (or `$XDG_CONFIG_HOME/nspire-compute/config.toml`). It is a config file
+   key, not an environment variable, because shared-compute starts a job with only `HOME`, `LANG`, `TERM` and `PATH`.
+   Without the line, the call refuses with exit code 3 and names the line and the file.
+2. The caller asks for it: `where: handheld`, or `eval --handheld`.
+
+### Refused before any key
+
+These checks need no calculator. A refusal sends no key and has exit code 1 (2 for the time limit):
+
+| Refused                                                               | Why                                            |
+|-----------------------------------------------------------------------|------------------------------------------------|
+| `→`, `:=`, `Define`, `DelVar` and every other command, statements `:` | They store a variable or change the handheld   |
+| A call of a name outside a list of built-in functions                 | It could run a program, draw or wait for a key |
+| `seq`, `∑`, `∏`, `expr`, `#`, `getKey`, `Wait`, `Request`, `Disp`     | Not on that list: loops, text as code, input   |
+| `solve`, `zeros`, `cSolve`, `cZeros`, `nSolve` without bounds         | Use `solve(x^2=2,x)\|x>0 and x<9`              |
+| `\|` in any other form                                                | A substitution goes around the size checks     |
+| `factor` or `isPrime` of a number of 13 digits or more                | It could run for minutes                       |
+| A number power over 10 000 digits, an exponent over 9999              | It could run for minutes                       |
+| An exponent over 99 on a name, a power or `!` in an exponent          | It could run for minutes (`expand((x+1)^999)`) |
+| `!` after a name or a number over 9999                                | It could run for minutes                       |
+| `--angle`, `--digits`                                                 | The handheld keeps its own settings            |
+| A character with no key (`√`, `∫`, `_`, `[`), over 40 keys            | The keypad cannot type it                      |
+| A time limit under what the keys and the answer need                  | About 0.3 s a key, 0.5 s a screenshot, 10 s    |
+
+Until a long evaluation is shown to stop on a USB Esc, everything that could run for long is refused. The sizes are
+values, not digits typed: `factor(10^40+1)` and `2^(9999*9999)` are refused. A name is a variable of the handheld,
+whose value nobody here knows: a large number stored in one can still make a calculation slow.
+
+The expression is typed as `string(EXPR)`, with `exact()` or `approx()` inside for those modes. `^` opens an exponent
+and `/` a fraction on the handheld, so the right arrow leaves each one, and a numerator of more than one element goes
+in brackets. Before any key, the keys are replayed through Nspire Desktop's model of TI's entry line; when they do
+not give the expression back, the call refuses.
+
+### The sequence
+
+`nspire-compute` takes the hardware lock (`flock` on `$XDG_RUNTIME_DIR/nspire-hw.lock`, as the driver's tools do;
+`NSPIRE_HW_LOCK` names another file) for the whole sequence, and talks to the calculator only through `nspired`,
+never USB directly. Keys go at the driver's pace (250 ms apart), at most 20 between two screenshots.
+
+| Step | Keys           | The screenshot must show                                          |
+|------|----------------|-------------------------------------------------------------------|
+| 1    | none           | The home screen with no dialog (the app tiles, the menu gap dark) |
+| 2    | `A`            | Not the home screen: the Scratchpad fills the screen (see below)  |
+| 3    | the expression | A change in one band of at most 40 rows: the entry line           |
+| 4    | `Enter`        | A change that holds still, within 10 s                            |
+| 5    | `Home`         | The home screen, as at step 1                                     |
+
+After any surprise from step 2 on, the sequence follows one rule: one `Esc`, one screenshot, no further key, and a
+report that names the step. Step 1 presses nothing, not even `Esc`, because a dialog there is the owner's own. Step 5
+presses no `Esc` when the home screen shows but differs from step 1 (a moved selection): it only reports it. Each stop
+saves its screenshot as `stop-*.png` in `$XDG_RUNTIME_DIR/nspire-compute/` and names it.
+
+Step 2 does not yet check that the entry line is empty: no screenshot of a real Scratchpad exists to check it
+against. Text left on the entry line (by hand, or by a call stopped while it typed) gets the new keys after it, and
+the answer image shows that. Every run saves the Scratchpad as `A` opened it (`scratchpad-*.png`), the reference
+that check needs.
+
+The checks were proven against nspire-driver's simulator: the keys and screenshots go over its link protocol, but it
+has no Scratchpad, so the tests draw each screen from a script. The first run on a real handheld is a supervised one.
+
+### The answer is an image
+
+The handheld's answer comes back as a picture of the rows that changed at Enter: the entry and its answer. The
+command line prints the path of that PNG (`answer-*.png` in `$XDG_RUNTIME_DIR/nspire-compute/`); `--json` gives it as
+`image` (base64) and `path`. The MCP tool returns it as an image, with `machine` and no `answer` text. `note` says
+what went wrong after the answer had come, as a home screen at the end that differs from the one at the start.
+
+A text reader of the answer needs a glyph table made from real screenshots of every glyph. It becomes worth building
+when agents call the handheld often enough that reading images is the bottleneck.
+
+The sequence changes `ans` and adds one row to the Scratchpad history. It deletes no history row: which key deletes
+one pair is not yet checked on a real handheld.
+
+### The capability
+
+In the shared-compute `config.toml` of each machine a calculator may be plugged into:
 
 ```toml
 [[capability]]

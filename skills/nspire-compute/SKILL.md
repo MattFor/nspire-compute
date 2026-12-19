@@ -5,7 +5,7 @@ description: Evaluate TI-Nspire CX CAS expressions through the nspire-compute `c
 
 # TI-Nspire CAS
 
-The `calculate` tool evaluates one TI-Nspire CX CAS expression and returns the answer as the handheld shows it. It runs Nspire Desktop's engine (Giac behind TI's translation layer), not the handheld.
+The `calculate` tool evaluates one TI-Nspire CX CAS expression and returns the answer as the handheld shows it. It runs Nspire Desktop's engine (Giac behind TI's translation layer), unless the call asks for the real handheld.
 
 ## Write the expression in TI's syntax
 
@@ -26,7 +26,11 @@ The `calculate` tool evaluates one TI-Nspire CX CAS expression and returns the a
 
 - `where: "auto"` (default) sends the calculation to the best free machine that announces `tool/nspire-compute` on the shared-compute mesh. When the mesh is missing, busy or fails, it computes here and `note` says why. `machine` names the computer that answered.
 - `where: "here"` skips the mesh, for a quick check.
-- `where: "handheld"` is for the real calculator, but evaluating on it is not built yet: the call refuses and says whether a machine has one. Do not retry it; use `auto`.
+- `where: "handheld"` types the expression into a real TI-Nspire's Scratchpad, on the machine it is plugged into. Use it only when the user wants the handheld's own answer: it is slower, and it adds a row to the handheld's history.
+  - The machine's owner must turn it on first. A refusal that names `handheld = true` means it is off: tell the user, do not retry.
+  - It refuses anything that could store, loop, run a program or change a setting (`:=`, `→`, `Define`, commands, `seq`, unknown function names), `solve` and `zeros` without bounds on the variable (`solve(x^2=2,x)|x>0 and x<9`, the one form of `|` it takes), large numbers in `factor`, powers and `!`, `angle` and `digits`, and characters the keypad has no key for (`√`, `∫`, `_`). Rewrite the expression, or use `auto`.
+  - The answer is an image of the handheld's screen rows (the entry and its answer), not text. Read it from the image.
+  - A stop names the step ("the handheld stopped at step 2: …"). The handheld got one Esc and nothing more. Do not retry: tell the user what the stop says.
 
 ## Read the result
 

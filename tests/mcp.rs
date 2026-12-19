@@ -105,6 +105,16 @@ async fn serves_calculate_here() {
 	assert_eq!(r.is_error, Some(true));
 	assert!(text(&r).contains("handheld = true"), "{}", text(&r));
 	assert!(text(&r).ends_with("(on this machine)"), "{}", text(&r));
+	// Turned on, it still finds no nspired socket in the scratch folder (or, without a calculator, stops sooner).
+	std::fs::create_dir_all(dir.join("nspire-compute")).expect("folder");
+	std::fs::write(dir.join("nspire-compute/config.toml"), "handheld = true\n").expect("written");
+	let r = call(&client, json!({ "expression": "1+1", "where": "handheld" })).await;
+	assert_eq!(r.is_error, Some(true));
+	assert!(
+		text(&r).contains("nspired") || text(&r).contains("no TI-Nspire"),
+		"{}",
+		text(&r)
+	);
 	client.cancel().await.expect("closes");
 }
 
