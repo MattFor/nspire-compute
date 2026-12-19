@@ -1,0 +1,36 @@
+[package]
+name = "nspire-compute"
+# Nothing released yet: the first release, `release 1.0.0`, needs a lower version to bump from.
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.92"
+description = "TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on the best machine of a shared-compute mesh."
+license = "MIT"
+authors = ["MattFor <mattfor@relaxy.xyz>"]
+repository = "https://github.com/MattFor/nspire-compute"
+readme = "README.md"
+keywords = ["mcp", "ti-nspire", "cas", "calculator", "shared-compute"]
+categories = ["command-line-utilities", "mathematics"]
+# The engine crates are path dependencies on nspire-desktop, which publishes nothing.
+publish = false
+
+[dependencies]
+# Path dependencies on the desktop workspace, checked out next to this repo (see README, Building).
+nspire-cas = { path = "../nspire-desktop/crates/nspire-cas" }
+nspire-math = { path = "../nspire-desktop/crates/nspire-math" }
+rmcp = { version = "3.11.0", default-features = false, features = ["macros", "server", "transport-io"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "io-std", "io-util", "process", "time"] }
+
+[dev-dependencies]
+rmcp = { version = "3.11.0", default-features = false, features = ["client", "transport-child-process"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
