@@ -5,10 +5,10 @@ mod common;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use common::{BIN, have_giac, scratch, script};
+use common::{BIN, have_giac, scratch, script, seal};
 
 fn eval(args: &[&str]) -> Output {
-	Command::new(BIN)
+	seal(&mut Command::new(BIN), &scratch("eval"))
 		.arg("eval")
 		.args(args)
 		.env_remove("NSPIRE_GIAC")
@@ -93,4 +93,27 @@ fn symbolic_answers_in_ti_form() {
 	assert_eq!(stdout(&o), "1/2");
 	let o = eval(&["ln(-1)"]);
 	assert_eq!(o.status.code(), Some(1));
+}
+
+#[test]
+fn the_handheld_path_is_off_until_its_owner_turns_it_on() {
+	let dir = scratch("handheld");
+	let run = |args: &[&str]| {
+		seal(&mut Command::new(BIN), &dir)
+			.args(["eval", "--json", "--handheld"])
+			.args(args)
+			.output()
+			.expect("runs")
+	};
+	let o = run(&["1+1"]);
+	assert_eq!(o.status.code(), Some(3), "{}", stdout(&o));
+	assert!(stdout(&o).contains("`handheld = true` in"), "{}", stdout(&o));
+	std::fs::create_dir_all(dir.join("nspire-compute")).expect("folder");
+	std::fs::write(dir.join("nspire-compute/config.toml"), "handheld = true\n").expect("written");
+	// Refused before anything looks for a calculator.
+	let o = run(&["5→a"]);
+	assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+	assert!(stdout(&o).contains("stores a variable"), "{}", stdout(&o));
+	let o = run(&["--angle", "degree", "sin(30)"]);
+	assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
 }

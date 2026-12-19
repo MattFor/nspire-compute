@@ -5,7 +5,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{BIN, fake_mesh, recorded, scratch};
+use common::{BIN, fake_mesh, recorded, scratch, seal};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::service::{RoleClient, RunningService};
@@ -17,6 +17,7 @@ type Client = RunningService<RoleClient, ()>;
 /// The server with `path` as its whole `PATH`; jobs of the stand-in mesh keep their words in `mesh`.
 async fn spawn(path: &str, mesh: &Path) -> Client {
 	let mut cmd = tokio::process::Command::new(BIN);
+	seal(cmd.as_std_mut(), mesh);
 	cmd.arg("mcp")
 		.env("PATH", path)
 		.env("FAKE_DIR", mesh)
@@ -99,10 +100,10 @@ async fn serves_calculate_here() {
 	assert_eq!(r.is_error, Some(true));
 	let r = call(&client, json!({ "expression": "1", "where": "moon" })).await;
 	assert_eq!(r.is_error, Some(true));
-	// Without a mesh the handheld is the one on this machine. `eval --handheld` reads only which USB devices there
-	// are: once it talks to a calculator, these tests must give it nspire-driver's simulator.
+	// Without a mesh the handheld is the one on this machine, off until its owner turns it on.
 	let r = call(&client, json!({ "expression": "1+1", "where": "handheld" })).await;
 	assert_eq!(r.is_error, Some(true));
+	assert!(text(&r).contains("handheld = true"), "{}", text(&r));
 	assert!(text(&r).ends_with("(on this machine)"), "{}", text(&r));
 	client.cancel().await.expect("closes");
 }

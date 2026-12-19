@@ -39,7 +39,7 @@ The words of EXPR are joined with spaces; put -- before an expression that start
   --digits float|floatN|fixN         display digits, N 0-12 (float6)
   --timeout SECS                     time limit, 1-600 (30)
   --json                             print one JSON object instead of text
-  --handheld                         evaluate on the TI-Nspire connected here (not available yet)
+  --handheld                         evaluate on the TI-Nspire connected here, in its Scratchpad (see the docs)
 Exit codes: 0 answer, 1 error in the expression, 2 usage, 3 no engine (giac or calculator missing), 4 time limit.";
 
 /// One evaluation as the command line asks for it.
@@ -172,10 +172,7 @@ pub fn timeout(v: &str, max: u64) -> Result<u64, String> {
 /// Evaluate `req` with a fresh problem; the answer, or why there is none.
 pub fn evaluate(req: &Request) -> Reply {
 	if req.handheld {
-		return failed(
-			NO_ENGINE,
-			crate::handheld::evaluate(&req.expr, Path::new(crate::handheld::USB_DEVICES)),
-		);
+		return crate::handheld::evaluate(req, Path::new(crate::handheld::USB_DEVICES));
 	}
 	let mut cas = GiacCas::new();
 	cas.set_timeout(req.limit);
@@ -228,7 +225,7 @@ fn time_limit(limit: Duration) -> String {
 	format!("the time limit of {} s ran out", limit.as_secs())
 }
 
-fn failed(exit: u8, error: String) -> Reply {
+pub(crate) fn failed(exit: u8, error: String) -> Reply {
 	Reply {
 		exit,
 		error: Some(error),

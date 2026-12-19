@@ -27,6 +27,15 @@ pub fn script(path: &Path, text: &str) {
 	std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("made executable");
 }
 
+/// Keep `cmd` away from this machine's calculator: the handheld switch, the `nspired` socket and the hardware lock
+/// are looked up in `dir`, where none of them is.
+pub fn seal<'a>(cmd: &'a mut std::process::Command, dir: &Path) -> &'a mut std::process::Command {
+	cmd.env("XDG_RUNTIME_DIR", dir)
+		.env("XDG_CONFIG_HOME", dir)
+		.env("HOME", dir)
+		.env_remove("NSPIRE_HW_LOCK")
+}
+
 /// Whether the tests can reach Giac, as nspire-cas looks for it.
 pub fn have_giac() -> bool {
 	std::env::var_os("PATH")
