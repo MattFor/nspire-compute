@@ -138,15 +138,19 @@ These checks need no calculator. A refusal sends no key and has exit code 1 (2 f
 | `solve`, `zeros`, `cSolve`, `cZeros`, `nSolve` without bounds         | Use `solve(x^2=2,x)\|x>0 and x<9`              |
 | `\|` in any other form                                                | A substitution goes around the size checks     |
 | `factor` or `isPrime` of a number of 13 digits or more                | It could run for minutes                       |
+| `nCr`, `nPr`, `binomPdf`, `poissPdf` (and cdf) of a number over 9999  | It could run for minutes                       |
+| `taylor` of an order over 20                                          | It could run for minutes                       |
 | A number power over 10 000 digits, an exponent over 9999              | It could run for minutes                       |
 | An exponent over 99 on a name, a power or `!` in an exponent          | It could run for minutes (`expand((x+1)^999)`) |
+| Powers of names that could expand to over 2000 terms together         | `expand((a+b+c+d)^99)`, `((x+1)^99)^99`        |
 | `!` after a name or a number over 9999                                | It could run for minutes                       |
 | `--angle`, `--digits`                                                 | The handheld keeps its own settings            |
 | A character with no key (`√`, `∫`, `_`, `[`), over 40 keys            | The keypad cannot type it                      |
 | A time limit under what the keys and the answer need                  | About 0.3 s a key, 0.5 s a screenshot, 10 s    |
 
-Until a long evaluation is shown to stop on a USB Esc, everything that could run for long is refused. The sizes are
-values, not digits typed: `factor(10^40+1)` and `2^(9999*9999)` are refused. A name is a variable of the handheld,
+Until a long evaluation is shown to stop on a USB Esc, the checks refuse every long calculation they can see. The
+sizes are values, not digits typed: `factor(10^40+1)` and `2^(9999*9999)` are refused, and so is `factor(x-x+2^128)`,
+because every part without a name counts. The checks cannot see everything. A name is a variable of the handheld,
 whose value nobody here knows: a large number stored in one can still make a calculation slow.
 
 The expression is typed as `string(EXPR)`, with `exact()` or `approx()` inside for those modes. `^` opens an exponent
@@ -156,9 +160,10 @@ not give the expression back, the call refuses.
 
 ### The sequence
 
-`nspire-compute` takes the hardware lock (`flock` on `$XDG_RUNTIME_DIR/nspire-hw.lock`, as the driver's tools do;
-`NSPIRE_HW_LOCK` names another file) for the whole sequence, and talks to the calculator only through `nspired`,
-never USB directly. Keys go at the driver's pace (250 ms apart), at most 20 between two screenshots.
+`nspire-compute` takes the hardware lock (`flock` on `$XDG_RUNTIME_DIR/nspire-hw.lock`, the lock nspire-driver's
+hardware tests take; `NSPIRE_HW_LOCK` names another file) for the whole sequence, and talks to the calculator only
+through `nspired`, never USB directly. `nspire` and Nspire Desktop do not take that lock: do not use them on the
+handheld during a call. Keys go at the driver's pace (250 ms apart), at most 20 between two screenshots.
 
 | Step | Keys           | The screenshot must show                                          |
 |------|----------------|-------------------------------------------------------------------|

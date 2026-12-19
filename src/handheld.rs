@@ -7,7 +7,7 @@
 
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nspire_link::{Calculator, KEY_PAUSE, Key, Screenshot, keys};
@@ -41,17 +41,27 @@ const ALLOWED: &[&str] = &[
 /// Solvers: allowed only with a lower and an upper bound on the variable (`solve(x^2=2,x)|x>0 and x<9`).
 const SOLVERS: &[&str] = &["csolve", "czeros", "nsolve", "solve", "zeros"];
 
-/// Functions whose time grows with the size of a number argument.
-const NUMBER_HEAVY: &[&str] = &["factor", "isprime"];
-
-/// Least number a [`NUMBER_HEAVY`] function refuses: 13 digits.
-const MAX_HEAVY: f64 = 1e12;
+/// Functions whose work grows with a number in their arguments, and the largest number each takes anywhere in them.
+const SIZED: &[(&str, f64)] = &[
+	("binomcdf", MAX_EXPONENT),
+	("binompdf", MAX_EXPONENT),
+	("factor", 999_999_999_999.0),
+	("isprime", 999_999_999_999.0),
+	("ncr", MAX_EXPONENT),
+	("npr", MAX_EXPONENT),
+	("poisscdf", MAX_EXPONENT),
+	("poisspdf", MAX_EXPONENT),
+	("taylor", 20.0),
+];
 
 /// Most exponent over a base of numbers only, and most number before `!`.
 const MAX_EXPONENT: f64 = 9999.0;
 
 /// Most exponent over a base with a name in it (`expand((x+1)^99)`).
 const MAX_SYMBOLIC_EXPONENT: f64 = 99.0;
+
+/// Most terms the powers with a name in their base may expand to, all multiplied together.
+const MAX_TERMS: f64 = 2000.0;
 
 /// Most digits of a power of numbers only.
 const MAX_POWER_DIGITS: f64 = 10_000.0;
@@ -69,7 +79,7 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 const LOCK_POLL: Duration = Duration::from_millis(100);
 /// How long one request may wait on a calculator that says nothing.
 const SILENCE: Duration = Duration::from_secs(12);
-/// Time past the limit for the one Esc and screenshot of a stop.
+/// Time for the one Esc and screenshot of a stop, also past the deadline.
 const ESC_TIME: Duration = Duration::from_secs(2);
 /// One key through `nspired`, its pause included.
 const KEY_TIME: Duration = KEY_PAUSE.saturating_add(Duration::from_millis(50));
@@ -137,6 +147,11 @@ pub fn plan(expr: &str, settings: &DisplaySettings) -> Result<Vec<Stroke>, Strin
 	}
 	let node = parse(expr).map_err(|e| format!("Error: {}", e.message))?;
 	allowed(&node)?;
+	if terms(&node) > MAX_TERMS {
+		return Err(format!(
+			"its powers of names could expand to over {MAX_TERMS} terms and run for minutes"
+		));
+	}
 	let inner = match settings.calculation {
 		CalculationMode::Exact => MathNode::call("exact", vec![node]),
 		CalculationMode::Approximate => MathNode::call("approx", vec![node]),
@@ -190,11 +205,12 @@ fn allowed(n: &MathNode) -> Result<(), String> {
 				));
 			}
 			args.iter().try_for_each(allowed)?;
-			let heavy = |a: &MathNode| !has_symbol(a) && value(a).is_none_or(|v| v.abs() >= MAX_HEAVY);
-			if NUMBER_HEAVY.contains(&lower.as_str()) && args.iter().any(heavy) {
-				return Err(format!("{name}() of a number over 12 digits could run for minutes"));
+			match SIZED.iter().find(|(n, _)| *n == lower) {
+				Some(&(_, most)) if args.iter().any(|a| largest(a) > most) => {
+					Err(format!("{name}() of a number over {most} could run for minutes"))
+				}
+				_ => Ok(()),
 			}
-			Ok(())
 		}
 		MathNode::Prefix { op, arg } => match op {
 			PrefixOp::Indirection => Err("# reads a name from text, which could name a program".into()),
@@ -210,15 +226,16 @@ fn allowed(n: &MathNode) -> Result<(), String> {
 		}
 		MathNode::Binary { op, lhs, rhs } => match op {
 			BinaryOp::Store | BinaryOp::Assign => Err("the expression stores a variable".into()),
-			BinaryOp::With if bounded_solver(lhs, rhs) => {
-				let MathNode::Call { args, .. } = lhs.as_ref() else {
-					return allowed(lhs);
+			BinaryOp::With => {
+				// The bounds first: telling a bound from a substitution evaluates them.
+				allowed(rhs)?;
+				let (true, MathNode::Call { args, .. }) = (bounded_solver(lhs, rhs), lhs.as_ref()) else {
+					return Err("| is allowed only to bound a solver's variable on both sides, as in \
+					            solve(x^2=2,x)|x>0 and x<9"
+						.into());
 				};
 				args.iter().try_for_each(allowed)
 			}
-			BinaryOp::With => Err(
-				"| is allowed only to bound a solver's variable on both sides, as in solve(x^2=2,x)|x>0 and x<9".into(),
-			),
 			BinaryOp::Pow | BinaryOp::DotPow => {
 				allowed(lhs)?;
 				allowed(rhs)?;
@@ -244,12 +261,16 @@ fn power(base: &MathNode, exponent: &MathNode) -> Result<(), String> {
 	if has_power(exponent) {
 		return Err(format!("{LONG}: an exponent holds a power or !"));
 	}
-	if has_symbol(exponent) {
-		return Ok(());
-	}
-	let e = value(exponent).ok_or_else(|| format!("{LONG}: its exponent has no plain value"))?;
+	// A name can cancel (x-x+10^9), so with a name in the exponent every number in it counts.
+	let e = if has_symbol(exponent) {
+		largest(exponent)
+	} else {
+		value(exponent)
+			.ok_or_else(|| format!("{LONG}: its exponent has no plain value"))?
+			.abs()
+	};
 	if has_symbol(base) {
-		return if e.abs() <= MAX_SYMBOLIC_EXPONENT {
+		return if e <= MAX_SYMBOLIC_EXPONENT {
 			Ok(())
 		} else {
 			Err(format!("{LONG}: an exponent over 99 on a name"))
@@ -257,11 +278,46 @@ fn power(base: &MathNode, exponent: &MathNode) -> Result<(), String> {
 	}
 	let b = value(base).ok_or_else(|| format!("{LONG}: its base has no plain value"))?;
 	// Digits of the result, in the numerator or the denominator.
-	let digits = if b == 0.0 { 0.0 } else { e.abs() * b.abs().log10().abs() };
-	if !b.is_finite() || e.abs() > MAX_EXPONENT || digits > MAX_POWER_DIGITS {
+	let digits = if b == 0.0 { 0.0 } else { e * b.abs().log10().abs() };
+	if !b.is_finite() || e > MAX_EXPONENT || digits > MAX_POWER_DIGITS {
 		return Err(format!("{LONG}: an exponent over 9999, or a result over 10000 digits"));
 	}
 	Ok(())
+}
+
+/// The largest size of a part of `n` with no name in it, infinite when such a part has no value here. A name can
+/// cancel (`x-x+10^40`), so every such part counts, not only the whole.
+fn largest(n: &MathNode) -> f64 {
+	let mut most = 0.0_f64;
+	visit(n, &mut |m| {
+		if !has_symbol(m) {
+			most = most.max(value(m).map_or(f64::INFINITY, f64::abs));
+		}
+	});
+	most
+}
+
+/// About how many terms the powers with a name in their base expand to, multiplied together. A base of `k` parts
+/// (names and numbers) to the `e` has at most C(e+k-1, k-1) terms.
+fn terms(n: &MathNode) -> f64 {
+	let mut product = 1.0_f64;
+	visit(n, &mut |m| {
+		if let MathNode::Binary {
+			op: BinaryOp::Pow | BinaryOp::DotPow,
+			lhs,
+			rhs,
+		} = m
+			&& has_symbol(lhs)
+		{
+			let mut parts = 0_u32;
+			visit(lhs, &mut |p| {
+				parts += u32::from(matches!(p, MathNode::Symbol(_) | MathNode::Number(_)));
+			});
+			let e = largest(rhs);
+			product *= (1..parts).fold(1.0, |c, i| c * (e + f64::from(i)) / f64::from(i));
+		}
+	});
+	product
 }
 
 /// Whether `n` has a name in it: a variable of the handheld, whose value nobody here knows.
@@ -271,10 +327,15 @@ fn has_symbol(n: &MathNode) -> bool {
 	found
 }
 
-/// The value of `n`, which has no name in it, from Nspire Desktop's numeric evaluator. Called only on parts whose
-/// powers passed [`power`], so it ends quickly.
+/// The value of `n`, which has no name in it, from Nspire Desktop's evaluator. That evaluator caps its own work
+/// (powers, `!`, `nCr`) and gives no value past its caps: the callers take that as too large. Approximate, so `π` and
+/// `√(2)` have one.
 fn value(n: &MathNode) -> Option<f64> {
-	match nspire_math::eval::evaluate(n, &NoEnvironment, &DisplaySettings::default()) {
+	let approx = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	match nspire_math::eval::evaluate(n, &NoEnvironment, &approx) {
 		Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| !v.is_nan()),
 		_ => None,
 	}
@@ -557,16 +618,27 @@ fn attach(deadline: Instant) -> Result<Box<dyn Handheld>, String> {
 	let lock = take_lock(&path, LOCK_WAIT)
 		.map_err(|e| format!("another program is using the calculator ({}: {e})", path.display()))?;
 	let socket = nspired::socket_path().ok_or("nspired is not running here; the handheld path uses only nspired")?;
-	let mut client = Client::open(&socket, &Selector::Any).map_err(|e| format!("nspired: {e}"))?;
-	let end = deadline + ESC_TIME;
-	client.set_cancel(Some(Arc::new(move |quiet| quiet >= SILENCE || Instant::now() >= end)));
-	Ok(Box::new(Locked { client, _lock: lock }))
+	let client = Client::open(&socket, &Selector::Any).map_err(|e| format!("nspired: {e}"))?;
+	Ok(Box::new(Bounded::new(client, deadline, Some(lock))))
 }
 
-/// The daemon's client, holding the hardware lock until it is dropped.
-struct Locked {
-	client: Client,
-	_lock: File,
+/// A calculator whose requests stop at a deadline or after [`SILENCE`], holding the hardware lock (if any) until it
+/// is dropped. [`Handheld::grace`] opens a short window past the deadline, for the Esc of a stop.
+struct Bounded<C> {
+	calc: C,
+	end: Arc<Mutex<Instant>>,
+	_lock: Option<File>,
+}
+
+impl<C: Calculator> Bounded<C> {
+	fn new(mut calc: C, deadline: Instant, lock: Option<File>) -> Bounded<C> {
+		let end = Arc::new(Mutex::new(deadline));
+		let at = Arc::clone(&end);
+		calc.set_cancel(Some(Arc::new(move |quiet| {
+			quiet >= SILENCE || Instant::now() >= *at.lock().unwrap_or_else(PoisonError::into_inner)
+		})));
+		Bounded { calc, end, _lock: lock }
+	}
 }
 
 /// `png` as base64 for `--json`, and where it was saved on this machine.
@@ -616,15 +688,21 @@ pub trait Handheld {
 	fn key(&mut self, key: Key) -> Result<(), String>;
 	/// Capture the screen.
 	fn shot(&mut self) -> Result<Screenshot, String>;
+	/// Let the next requests through for a short time, also past the deadline: the Esc and screenshot of a stop.
+	fn grace(&mut self) {}
 }
 
-impl Handheld for Locked {
+impl<C: Calculator> Handheld for Bounded<C> {
 	fn key(&mut self, key: Key) -> Result<(), String> {
-		self.client.send_key(key).map_err(|e| e.to_string())
+		self.calc.send_key(key).map_err(|e| e.to_string())
 	}
 
 	fn shot(&mut self) -> Result<Screenshot, String> {
-		self.client.screenshot().map_err(|e| e.to_string())
+		self.calc.screenshot().map_err(|e| e.to_string())
+	}
+
+	fn grace(&mut self) {
+		*self.end.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now() + ESC_TIME;
 	}
 }
 
@@ -755,6 +833,7 @@ fn press(
 
 /// The standing rule after a surprise: one Esc, one screenshot, no further key.
 fn halt(h: &mut dyn Handheld, why: &str) -> Stop {
+	h.grace();
 	let esc = h.key(keys::ESC);
 	let png = h.shot().ok().and_then(|s| s.to_png().ok());
 	let why = match esc {
@@ -972,9 +1051,9 @@ mod tests {
 			("#\"a\"", "#"),
 			("solve(x^2=2,x)", "bound"),
 			("zeros(x^2-2,x)|x>0", "bound"),
-			("factor(1234567890123)", "digits"),
-			("factor(10^40+1)", "digits"),
-			("isPrime(0h7FFFFFFFFFFFFFFF)", "digits"),
+			("factor(1234567890123)", "over 999999999999"),
+			("factor(10^40+1)", "factor"),
+			("isPrime(0h7FFFFFFFFFFFFFFF)", "isPrime"),
 			("factor(n)|n=10^30+1", "|"),
 			("2^n|n=10^9", "|"),
 			("solve(x^2=2,x)|x>0 or x<9", "|"),
@@ -984,6 +1063,16 @@ mod tests {
 			("2^0hFFFFFFF", "exponent"),
 			("(9^999)^999", "minutes"),
 			("expand((x+1)^9999)", "name"),
+			("factor(x-x+2^128+1)", "factor"),
+			("2^(x-x+10^9)", "exponent"),
+			("expand(((x+1)^99)^99)", "terms"),
+			("expand((a+b+c+d)^99)", "terms"),
+			("expand((x+1)^99*(y+1)^99)", "terms"),
+			("nCr(10^9,5*10^8)", "nCr"),
+			("factor(nCr(10^9,5*10^8))", "nCr"),
+			("binomPdf(10^9,0.5)", "binomPdf"),
+			("taylor(tan(x),x,99)", "taylor"),
+			("solve(x^2=2,x)|x>nCr(10^9,9) and x<9", "nCr"),
 			("9^9^9", "exponent"),
 			("2^(3!)", "exponent"),
 			("100000!", "!"),
@@ -1007,6 +1096,15 @@ mod tests {
 			"2^x",
 			"expand((x+1)^5)",
 			"solve(x^2=2,x)|9>x and x≥0",
+			"cos(1)^2",
+			"√(2)^3",
+			"x^(1/2)",
+			"2^(x/2)",
+			"(x+1)^99",
+			"expand((a+b+c+d)^20)",
+			"nCr(52,5)",
+			"taylor(sin(x),x,7)",
+			"factor(x^2-1)",
 		] {
 			assert!(planned(ok).is_ok(), "{ok}: {:?}", planned(ok));
 		}
@@ -1060,29 +1158,58 @@ mod tests {
 		}
 	}
 
+	/// The simulated handheld as the real one is used: bounded by a deadline, as `attach` bounds the daemon's client.
+	fn bounded(sim: &SimCalculator, deadline: Instant) -> Bounded<Device<SimCalculator>> {
+		let dev = Device::connect_with(sim.open().expect("opens"), Options::default()).expect("connects");
+		Bounded::new(dev, deadline, None)
+	}
+
 	struct Scripted {
-		dev: Device<SimCalculator>,
+		dev: Bounded<Device<SimCalculator>>,
 		sim: SimCalculator,
 		screen: fn(&[Key]) -> Screen,
 	}
 
 	impl Handheld for Scripted {
 		fn key(&mut self, key: Key) -> Result<(), String> {
-			self.dev.send_key(key).map_err(|e| e.to_string())?;
+			self.dev.key(key)?;
 			self.sim.set_screen((self.screen)(&self.sim.keys()));
 			Ok(())
 		}
 
 		fn shot(&mut self) -> Result<Screenshot, String> {
-			self.dev.screenshot().map_err(|e| e.to_string())
+			self.dev.shot()
+		}
+
+		fn grace(&mut self) {
+			self.dev.grace();
 		}
 	}
 
 	fn scripted(screen: fn(&[Key]) -> Screen) -> Scripted {
 		let sim = SimCalculator::new(Model::NspireCx2TCas.profile());
 		sim.set_screen(screen(&[]));
-		let dev = Device::connect_with(sim.open().expect("opens"), Options::default()).expect("connects");
-		Scripted { dev, sim, screen }
+		Scripted {
+			dev: bounded(&sim, later()),
+			sim,
+			screen,
+		}
+	}
+
+	#[test]
+	fn the_esc_of_a_stop_gets_through_after_the_deadline() {
+		let sim = SimCalculator::new(Model::NspireCx2TCas.profile());
+		sim.set_screen(home());
+		let mut h = bounded(&sim, Instant::now());
+		assert!(h.key(keys::ONE).is_err(), "a key past the deadline is stopped");
+		assert!(sim.keys().is_empty());
+		let stop = halt(&mut h, "step 3: the time limit ran out");
+		assert_eq!(sim.keys(), [keys::ESC]);
+		assert!(
+			stop.why.ends_with("Esc was pressed once") && stop.png.is_some(),
+			"{}",
+			stop.why
+		);
 	}
 
 	const FAST: Pace = Pace {
