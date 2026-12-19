@@ -32,6 +32,7 @@ problem with no variables. Join statements with `:` (`f(x):=x^2:f(3)`).
 | `--digits float\|floatN\|fixN`    | `float6` | Display digits: N is 1 to 12 for Float, 0 to 12 for Fix                  |
 | `--timeout SECS`                  | `30`     | Time limit, 1 to 600 s                                                   |
 | `--json`                          | off      | One JSON object on stdout: `exit`, `answer`, `full`, `cut_from`, `error` |
+| `--handheld`                      | off      | Evaluate on the TI-Nspire connected here: not available yet (below)      |
 
 The other document settings are TI's defaults: Real, Normal exponent format, Rectangular vectors, Decimal base, SI
 units, CAS on.
@@ -41,7 +42,7 @@ units, CAS on.
 | 0         | The answer is on stdout                                                     |
 | 1         | The expression has an error: TI's message (`Error: Syntax error`) on stderr |
 | 2         | The command line is wrong                                                   |
-| 3         | No engine: `giac` is missing or failed                                      |
+| 3         | No engine: `giac` is missing or failed (with `--handheld`: no calculator)   |
 | 4         | The time limit ran out                                                      |
 
 `full` holds the answer with 14 significant digits, when that differs from the display. The answer uses Unicode
@@ -76,7 +77,7 @@ It has one tool, `calculate`:
 | `mode`       | `auto`   | As `--mode`                                                   |
 | `digits`     | `float6` | As `--digits`                                                 |
 | `timeout`    | `30`     | 1 to 45 s, so that a call ends before a client's 60 s timeout |
-| `where`      | `auto`   | `auto` (the mesh, else here) or `here`                        |
+| `where`      | `auto`   | `auto` (the mesh, else here), `here` or `handheld` (below)    |
 
 The result has `answer`, `full` and `cut_from` as above, `machine` (the mesh node that computed it, or `here`) and
 `note` (why `auto` computed it here). An error in the expression is a tool error with TI's message and the machine.
@@ -105,6 +106,25 @@ id = "tool/nspire-compute"
 description = "nspire-compute with Giac: TI-Nspire CX CAS answers"
 probe = "command -v nspire-compute >/dev/null && command -v giac >/dev/null"
 ```
+
+## The handheld
+
+`where: handheld` sends the calculation to the machine that announces a TI-Nspire (`device/nspire`); without
+shared-compute, to this machine. It never falls back to the engine. There, `nspire-compute eval --handheld` looks
+for a calculator on USB, by its IDs in `/sys/bus/usb/devices`, without a word to the calculator. Evaluating on
+the handheld itself is not built yet: the call says whether that machine has a calculator, then refuses with exit
+code 3.
+
+The capability, in the `config.toml` of each machine a calculator may be plugged into:
+
+```toml
+[[capability]]
+id = "device/nspire"
+description = "TI-Nspire calculator on USB"
+probe = 'for d in /sys/bus/usb/devices/*/; do [ "$(cat "$d/idVendor" 2>/dev/null)" = 0451 ] || continue; case "$(cat "$d/idProduct")" in e0[1-3][0-9a-f]) exit 0 ;; esac; done; exit 1'
+```
+
+The probe reads only the USB IDs that Linux lists; shared-compute runs it again every five minutes.
 
 ## Limits
 

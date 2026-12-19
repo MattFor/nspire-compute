@@ -27,6 +27,8 @@ const ASK: Duration = Duration::from_secs(10);
 const MAX_OUTPUT: u64 = 4 * eval::MAX_ANSWER as u64 + 4096;
 /// What a machine with nspire-compute and Giac announces on the mesh.
 const ENGINE_CAP: &str = "tool/nspire-compute";
+/// What a machine with a TI-Nspire on USB announces on the mesh.
+const HANDHELD_CAP: &str = "device/nspire";
 
 const INSTRUCTIONS: &str = "One tool, calculate: TI-Nspire CX CAS answers in the handheld's own forms, computed by \
 	Nspire Desktop's engine on the best free machine of the shared-compute mesh (or here). Use it for exact algebra, \
@@ -50,8 +52,9 @@ struct CalculateArgs {
 	digits: Option<String>,
 	/// Time limit in seconds, 1 to 45 (default 30).
 	timeout: Option<u64>,
-	/// Where to compute: "auto" (default: the best free machine of the shared-compute mesh, else this one) or
-	/// "here" (this machine).
+	/// Where to compute: "auto" (default: the best free machine of the shared-compute mesh, else this one), "here"
+	/// (this machine) or "handheld" (the TI-Nspire on whichever machine it is plugged into; not available yet: the
+	/// call says which machine has one, then refuses).
 	#[serde(rename = "where")]
 	place: Option<String>,
 }
@@ -73,11 +76,12 @@ struct Answer {
 	note: Option<String>,
 }
 
-/// One calculation: the `eval` options, the expression and the limit.
+/// One calculation: the `eval` options, the expression, the limit and where.
 struct Calc {
 	options: Vec<String>,
 	expr: String,
 	limit: u64,
+	place: String,
 }
 
 impl Calc {
@@ -87,7 +91,13 @@ impl Calc {
 		if !(1..=MAX_LIMIT).contains(&limit) {
 			return Err(format!("timeout {limit}: give whole seconds from 1 to {MAX_LIMIT}"));
 		}
+		let place = a.place.unwrap_or_else(|| "auto".into());
 		let mut options = Vec::new();
+		match place.as_str() {
+			"auto" | "here" => {}
+			"handheld" => options.push("--handheld".to_owned()),
+			other => return Err(format!("where {other:?}: use auto, here or handheld")),
+		}
 		for (flag, value) in [("--angle", a.angle), ("--mode", a.mode), ("--digits", a.digits)] {
 			if let Some(v) = value {
 				options.extend([flag.to_owned(), v]);
@@ -97,6 +107,7 @@ impl Calc {
 			options,
 			expr: a.expression,
 			limit,
+			place,
 		};
 		eval::parse_args(&calc.words(limit)[1..])?;
 		Ok(calc)
@@ -123,6 +134,7 @@ impl Calc {
 	}
 
 	/// Evaluate as a job on the best machine with `cap`: that machine's name and its reply, or why there is none.
+	/// A reply is `eval`'s own, an error in it included.
 	async fn on_mesh(&self, cap: &str) -> Result<(String, Reply), String> {
 		let node = best_node(cap).await?;
 		let mut cmd = Command::new("shared-compute");
@@ -131,20 +143,17 @@ impl Calc {
 			.args(["--", "nspire-compute"])
 			.args(self.words(self.limit));
 		let out = output(&mut cmd, Duration::from_secs(self.limit) + MESH_MARGIN).await?;
-		match reply(&out) {
-			Some(r) if r.exit == eval::NO_ENGINE => {
-				Err(format!("{node} has no engine: {}", r.error.unwrap_or_default()))
-			}
-			Some(r) => Ok((node, r)),
-			None => Err(format!("the job on {node} failed: {}", last_line(&out.stderr))),
-		}
+		reply(&out)
+			.map(|r| (node.clone(), r))
+			.ok_or_else(|| format!("the job on {node} failed: {}", last_line(&out.stderr)))
 	}
 
 	/// `auto`: the mesh, else here with the time the call has left.
 	async fn auto(&self) -> Result<Answer, String> {
 		let started = Instant::now();
 		let why = match self.on_mesh(ENGINE_CAP).await {
-			Ok((node, r)) => return finish(r, &node, None),
+			Ok((node, r)) if r.exit != eval::NO_ENGINE => return finish(r, &node, None),
+			Ok((node, r)) => format!("{node}: {}", r.error.unwrap_or_default()),
 			Err(why) => why,
 		};
 		let left = (Duration::from_secs(self.limit) + MESH_MARGIN)
@@ -156,6 +165,31 @@ impl Calc {
 		}
 		finish(self.here(left).await?, "here", Some(format!("computed here: {why}")))
 	}
+
+	/// `handheld`: the machine that announces a calculator; without a mesh, this one.
+	async fn handheld(&self) -> Result<Answer, String> {
+		if !on_path("shared-compute") {
+			return finish(self.here(self.limit).await?, "here", None);
+		}
+		let (node, r) = self
+			.on_mesh(HANDHELD_CAP)
+			.await
+			.map_err(|why| format!("no machine with a TI-Nspire can take it: {why}"))?;
+		finish(r, &node, None)
+	}
+
+	async fn run(&self) -> Result<Answer, String> {
+		match self.place.as_str() {
+			"here" => finish(self.here(self.limit).await?, "here", None),
+			"handheld" => self.handheld().await,
+			_ => self.auto().await,
+		}
+	}
+}
+
+/// Whether `program` is in a folder on `PATH`.
+fn on_path(program: &str) -> bool {
+	std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
 }
 
 /// The answer in `r`, or its error naming the machine.
@@ -170,6 +204,7 @@ fn finish(r: Reply, machine: &str, note: Option<String>) -> Result<Answer, Strin
 		}),
 		_ => {
 			let error = r.error.unwrap_or_else(|| format!("exit {}", r.exit));
+			let machine = if machine == "here" { "this machine" } else { machine };
 			Err(match note {
 				Some(n) => format!("{error} (on {machine}; {n})"),
 				None => format!("{error} (on {machine})"),
@@ -284,17 +319,9 @@ impl Server {
 		Parameters(a): Parameters<CalculateArgs>,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<Json<Answer>, String> {
-		let place = a.place.clone();
 		let calc = Calc::new(a)?;
-		let work = async {
-			match place.as_deref().unwrap_or("auto") {
-				"auto" => calc.auto().await,
-				"here" => finish(calc.here(calc.limit).await?, "here", None),
-				other => Err(format!("where {other:?}: use auto or here")),
-			}
-		};
 		tokio::select! {
-			r = work => r.map(Json),
+			r = calc.run() => r.map(Json),
 			() = ctx.ct.cancelled() => Err("cancelled".into()),
 		}
 	}
@@ -362,6 +389,12 @@ mod tests {
 		] {
 			assert!(Calc::new(args(bad.clone())).is_err(), "{bad} was accepted");
 		}
+		let c = Calc::new(args(serde_json::json!({ "expression": "1", "where": "handheld" }))).expect("valid");
+		assert_eq!(
+			c.words(30),
+			["eval", "--json", "--timeout", "30", "--handheld", "--", "1"]
+		);
+		assert!(Calc::new(args(serde_json::json!({ "expression": "1", "where": "moon" }))).is_err());
 		// An expression that looks like an option stays the expression.
 		let c = Calc::new(args(serde_json::json!({ "expression": "--help" }))).expect("valid");
 		assert_eq!(c.words(30).last().map(String::as_str), Some("--help"));

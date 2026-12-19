@@ -1,5 +1,6 @@
 //! `nspire-compute eval`: one expression through Nspire Desktop's CAS layer, answered in TI's form.
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -26,7 +27,7 @@ const GRACE: Duration = Duration::from_secs(1);
 pub const EXPRESSION: u8 = 1;
 /// The command line is wrong.
 pub const USAGE: u8 = 2;
-/// No engine here: Giac is missing or failed.
+/// No engine here: Giac is missing or failed, or (`--handheld`) no calculator can evaluate.
 pub const NO_ENGINE: u8 = 3;
 /// The time limit ran out.
 pub const TIME: u8 = 4;
@@ -38,7 +39,8 @@ The words of EXPR are joined with spaces; put -- before an expression that start
   --digits float|floatN|fixN         display digits, N 0-12 (float6)
   --timeout SECS                     time limit, 1-600 (30)
   --json                             print one JSON object instead of text
-Exit codes: 0 answer, 1 error in the expression, 2 usage, 3 no engine (giac missing), 4 time limit.";
+  --handheld                         evaluate on the TI-Nspire connected here (not available yet)
+Exit codes: 0 answer, 1 error in the expression, 2 usage, 3 no engine (giac or calculator missing), 4 time limit.";
 
 /// One evaluation as the command line asks for it.
 #[derive(Debug, PartialEq)]
@@ -51,6 +53,8 @@ pub struct Request {
 	pub limit: Duration,
 	/// Answer in JSON.
 	pub json: bool,
+	/// Evaluate on the calculator connected to this machine.
+	pub handheld: bool,
 }
 
 /// What `eval --json` prints, and what the MCP server reads back from a job.
@@ -76,7 +80,7 @@ pub struct Reply {
 pub fn parse_args(args: &[String]) -> Result<Request, String> {
 	let mut settings = DisplaySettings::default();
 	let mut limit = DEFAULT_LIMIT;
-	let mut json = false;
+	let (mut json, mut handheld) = (false, false);
 	let mut i = 0;
 	while i < args.len() {
 		let arg = args[i].as_str();
@@ -91,6 +95,7 @@ pub fn parse_args(args: &[String]) -> Result<Request, String> {
 				break;
 			}
 			"--json" => json = true,
+			"--handheld" => handheld = true,
 			"--angle" => settings.angle = angle(value()?)?,
 			"--mode" => settings.calculation = mode(value()?)?,
 			"--digits" => settings.digits = digits(value()?)?,
@@ -102,7 +107,7 @@ pub fn parse_args(args: &[String]) -> Result<Request, String> {
 			}
 			_ => break,
 		}
-		i += if matches!(arg, "--json") { 1 } else { 2 };
+		i += if matches!(arg, "--json" | "--handheld") { 1 } else { 2 };
 	}
 	let expr = args[i.min(args.len())..].join(" ");
 	if expr.trim().is_empty() {
@@ -119,6 +124,7 @@ pub fn parse_args(args: &[String]) -> Result<Request, String> {
 		settings,
 		limit: Duration::from_secs(limit),
 		json,
+		handheld,
 	})
 }
 
@@ -165,6 +171,12 @@ pub fn timeout(v: &str, max: u64) -> Result<u64, String> {
 
 /// Evaluate `req` with a fresh problem; the answer, or why there is none.
 pub fn evaluate(req: &Request) -> Reply {
+	if req.handheld {
+		return failed(
+			NO_ENGINE,
+			crate::handheld::evaluate(&req.expr, Path::new(crate::handheld::USB_DEVICES)),
+		);
+	}
 	let mut cas = GiacCas::new();
 	cas.set_timeout(req.limit);
 	let brk = cas.break_handle();
@@ -282,7 +294,8 @@ mod tests {
 		assert_eq!(r.expr, "solve(x^2=2,x)");
 		assert_eq!(r.settings, DisplaySettings::default());
 		assert_eq!(r.limit, Duration::from_secs(DEFAULT_LIMIT));
-		assert!(!r.json);
+		assert!(!r.json && !r.handheld);
+		assert!(request(&["--handheld", "1"]).expect("parses").handheld);
 	}
 
 	#[test]

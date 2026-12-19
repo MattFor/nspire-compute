@@ -26,6 +26,7 @@ The `calculate` tool evaluates one TI-Nspire CX CAS expression and returns the a
 
 - `where: "auto"` (default) sends the calculation to the best free machine that announces `tool/nspire-compute` on the shared-compute mesh. When the mesh is missing, busy or fails, it computes here and `note` says why. `machine` names the computer that answered.
 - `where: "here"` skips the mesh, for a quick check.
+- `where: "handheld"` is for the real calculator, but evaluating on it is not built yet: the call refuses and says whether a machine has one. Do not retry it; use `auto`.
 
 ## Read the result
 

@@ -2,6 +2,7 @@
 //! of a shared-compute mesh, for scripts (`eval`) and AI agents (`mcp`).
 
 mod eval;
+mod handheld;
 mod mcp;
 
 use std::process::ExitCode;

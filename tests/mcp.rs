@@ -99,6 +99,44 @@ async fn serves_calculate_here() {
 	assert_eq!(r.is_error, Some(true));
 	let r = call(&client, json!({ "expression": "1", "where": "moon" })).await;
 	assert_eq!(r.is_error, Some(true));
+	// Without a mesh the handheld is the one on this machine. `eval --handheld` reads only which USB devices there
+	// are: once it talks to a calculator, these tests must give it nspire-driver's simulator.
+	let r = call(&client, json!({ "expression": "1+1", "where": "handheld" })).await;
+	assert_eq!(r.is_error, Some(true));
+	assert!(text(&r).ends_with("(on this machine)"), "{}", text(&r));
+	client.cancel().await.expect("closes");
+}
+
+#[tokio::test]
+async fn handheld_goes_to_the_machine_that_announces_one() {
+	let mesh = fake_mesh();
+	let client = with_mesh(&mesh).await;
+	let r = call(&client, json!({ "expression": "1+1", "where": "handheld" })).await;
+	assert_eq!(r.is_error, Some(true));
+	assert!(text(&r).ends_with("(on fast)"), "{}", text(&r));
+	assert_eq!(
+		recorded(&mesh, "where"),
+		Some(vec!["where".into(), "--json".into(), "device/nspire".into()])
+	);
+	let mut words = run_words("fast", &["--handheld"]);
+	words.push("1+1".into());
+	assert_eq!(recorded(&mesh, "run"), Some(words));
+
+	// No machine has one: a refusal that says so, never the engine instead.
+	std::fs::remove_file(mesh.join("run.args")).expect("removed");
+	std::fs::write(
+		mesh.join("where.json"),
+		r#"[{"node": "fast", "score": 3.0, "notes": ["lacks device/nspire"], "eligible": false}]"#,
+	)
+	.expect("written");
+	let r = call(&client, json!({ "expression": "1+1", "where": "handheld" })).await;
+	assert_eq!(r.is_error, Some(true));
+	assert!(
+		text(&r).contains("no machine with a TI-Nspire") && text(&r).contains("fast: lacks device/nspire"),
+		"{}",
+		text(&r)
+	);
+	assert_eq!(recorded(&mesh, "run"), None);
 	client.cancel().await.expect("closes");
 }
 
