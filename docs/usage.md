@@ -104,8 +104,10 @@ Each machine that should take calculations declares the capability in its shared
 [[capability]]
 id = "tool/nspire-compute"
 description = "nspire-compute with Giac: TI-Nspire CX CAS answers"
-probe = "command -v nspire-compute >/dev/null && command -v giac >/dev/null"
+probe = "nspire-compute eval 'factor(x^2-1)' >/dev/null 2>&1"
 ```
+
+The probe runs one symbolic entry, so a machine with a missing or broken `giac` does not announce the capability.
 
 ## The handheld
 
