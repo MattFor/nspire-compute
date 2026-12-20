@@ -3,6 +3,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # A rehearsal: a manual run builds every leg and publishes nothing.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -10,11 +12,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
-# No registry: the engine crates come from nspire-desktop and nspire-driver by path, and neither publishes any.
+# No crates.io publish: nspire-cas and nspire-math come from MattFor/nspire-desktop by git tag.
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
-    secrets: inherit
 
   build:
     name: Build ${{ matrix.target }}
@@ -22,31 +23,15 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { target: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
           - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
     env:
       TARGET: ${{ matrix.target }}
-    defaults:
-      run:
-        working-directory: nspire-compute
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: nspire-compute
-
-      - uses: actions/checkout@v7
-        with:
-          repository: MattFor/nspire-desktop
-          path: nspire-desktop
-          token: ${{ secrets.NSPIRE_DESKTOP_TOKEN || github.token }}
-
-      - uses: actions/checkout@v7
-        with:
-          repository: MattFor/nspire-driver
-          path: nspire-driver
-          token: ${{ secrets.NSPIRE_DESKTOP_TOKEN || github.token }}
 
       - name: Install the musl toolchain
         # The arm64 image may lack rustup.
@@ -81,11 +66,12 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
-          path: nspire-compute/dist/*
+          path: dist/*
 
   release:
     name: GitHub release
     needs: [ci, build]
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
