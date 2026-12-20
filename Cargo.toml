@@ -1,6 +1,6 @@
 [package]
 name = "nspire-compute"
-version = "1.0.0"
+version = "0.0.0"
 edition = "2024"
 rust-version = "1.92"
 description = "TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on the best machine of a shared-compute mesh."
