@@ -1,0 +1,31 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command or tool call, the expression, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: mode
+    attributes:
+      label: How it ran
+      description: CLI `eval`, MCP `calculate` (with client name and version), shared-compute mesh or `--handheld`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Distribution, `nspire-compute --version` and `giac --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or error
+      description: The command output, JSON reply or MCP error.
+      render: text
