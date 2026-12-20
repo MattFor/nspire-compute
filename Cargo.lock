@@ -498,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "nspire-compute"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "nspire-cas",
  "nspire-link",

@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0] - 01:53 CET 20-12-2026
 
 First release.
 
@@ -16,3 +16,5 @@ First release.
 - Experimental `where: handheld` and `eval --handheld`: types a checked expression into a real TI-Nspire's Scratchpad
   and returns a screen image. Off by default and not yet tested on hardware; refuses expressions that could store a
   variable, loop, run a program or change a setting before pressing any key.
+
+[1.0.0]: https://github.com/MattFor/nspire-compute/releases/tag/v1.0.0
