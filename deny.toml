@@ -25,9 +25,13 @@ confidence-threshold = 0.9
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# The desktop's path dependencies are not wildcards.
+# Internal path dependencies inside the nspire-desktop and nspire-driver git workspaces.
 allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = [
+  "https://github.com/MattFor/nspire-desktop",
+  "https://github.com/MattFor/nspire-driver",
+]

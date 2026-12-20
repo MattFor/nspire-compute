@@ -487,7 +487,8 @@ dependencies = [
 
 [[package]]
 name = "nspire-cas"
-version = "0.1.0"
+version = "1.0.1"
+source = "git+https://github.com/MattFor/nspire-desktop?tag=v1.0.1#5b395ad672e6c510c6d4795c618df4894eb1fd91"
 dependencies = [
  "nspire-math",
  "num-bigint",
@@ -497,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "nspire-compute"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "nspire-cas",
  "nspire-link",
@@ -513,7 +514,8 @@ dependencies = [
 
 [[package]]
 name = "nspire-link"
-version = "0.1.0"
+version = "1.0.0"
+source = "git+https://github.com/MattFor/nspire-driver?tag=v1.0.0#8244798a4f689830cbd8cfbed9855b623b90d3f9"
 dependencies = [
  "log",
  "nusb",
@@ -523,7 +525,8 @@ dependencies = [
 
 [[package]]
 name = "nspire-math"
-version = "0.1.0"
+version = "1.0.1"
+source = "git+https://github.com/MattFor/nspire-desktop?tag=v1.0.1#5b395ad672e6c510c6d4795c618df4894eb1fd91"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -534,14 +537,16 @@ dependencies = [
 
 [[package]]
 name = "nspire-sim"
-version = "0.1.0"
+version = "1.0.0"
+source = "git+https://github.com/MattFor/nspire-driver?tag=v1.0.0#8244798a4f689830cbd8cfbed9855b623b90d3f9"
 dependencies = [
  "nspire-link",
 ]
 
 [[package]]
 name = "nspired"
-version = "0.1.0"
+version = "1.0.0"
+source = "git+https://github.com/MattFor/nspire-driver?tag=v1.0.0#8244798a4f689830cbd8cfbed9855b623b90d3f9"
 dependencies = [
  "log",
  "nspire-link",
