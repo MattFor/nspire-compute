@@ -1,35 +1,45 @@
 # Nspire Compute
 
 [![CI](https://github.com/MattFor/nspire-compute/actions/workflows/ci.yml/badge.svg)](https://github.com/MattFor/nspire-compute/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/MattFor/nspire-compute)](https://github.com/MattFor/nspire-compute/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on the best machine of a shared-compute mesh.
 
-<!-- TODO before the first release: a terminal recording of `nspire-compute eval` and of a `calculate` call that ran on another machine, in docs/images/. -->
+![Terminal output of nspire-compute eval solving, factoring, differentiating and formatting expressions in TI-Nspire forms](docs/images/eval.png)
 
 ## Features
 
-- Exact algebra, calculus, equation solving, matrices, statistics and finance, answered in the handheld's own forms:
+- Exact algebra, calculus, equation solving, matrices, statistics and finance in TI-Nspire forms:
   `solve(x^2=2,x)` gives `x=−√(2) or x=√(2)`.
-- An MCP server with one tool, `calculate`, for AI agents.
-- Expensive calculations go to the best free machine of a [shared-compute](https://github.com/MattFor/shared-compute)
-  mesh, and run here when there is no mesh.
-- Angle, exact or approximate, and display digits as on the handheld; a time limit on every calculation.
-- Optional: a real TI-Nspire computes the answer in its Scratchpad, when the owner of the machine it is plugged into
-  turns that on. The answer comes back as an image of the handheld's screen.
-- An expression reaches the other machine as one argument. No shell reads it, and it never runs as Giac code.
+- An MCP server (`nspire-compute mcp`) with one tool, `calculate`, for AI agents.
+- Mesh placement through [shared-compute](https://github.com/MattFor/shared-compute): calculations go to the best free
+  machine, and run locally when no mesh is available.
+- Angle mode, calculation mode, display digits and a time limit on every call. Each expression passes as one argument,
+  never through a shell or as Giac code.
+- Handheld mode (`eval --handheld` and `where: handheld`) types a checked expression into a real TI-Nspire's Scratchpad
+  and returns a screen image. It is experimental, off by default and not yet tested on hardware.
 
 TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI.
 
 ## Requirements
 
-Linux, Rust 1.92 or newer, and `giac` (Void: `xbps-install giac`; Ubuntu: `apt install xcas`).
+Linux and `giac` at runtime (`xbps-install giac` on Void; `apt install xcas` on Debian and Ubuntu). Giac runs as a
+separate process and is never linked. Building from source needs Rust 1.92 or newer. Mesh placement needs
+[shared-compute](https://github.com/MattFor/shared-compute).
 
 ## Install
 
+Download the static x86_64 or aarch64 Linux archive from [Releases](https://github.com/MattFor/nspire-compute/releases):
+
 ```sh
-git clone https://github.com/MattFor/nspire-desktop
-git clone https://github.com/MattFor/nspire-driver
+tar -xzf nspire-compute-x86_64-unknown-linux-musl-v*.tgz
+install -Dm755 nspire-compute-x86_64-unknown-linux-musl-v*/nspire-compute ~/.local/bin/nspire-compute
+```
+
+Or build from source:
+
+```sh
 git clone https://github.com/MattFor/nspire-compute
 cargo install --locked --path nspire-compute
 ```
@@ -37,21 +47,40 @@ cargo install --locked --path nspire-compute
 ## Usage
 
 ```sh
+nspire-compute eval 'solve(x^2=2,x)'                      # x=−√(2) or x=√(2)
 nspire-compute eval 'factor(x^4-1)'                       # (x-1)*(x+1)*(x^2+1)
 nspire-compute eval --angle degree 'sin(30)'              # 1/2
 nspire-compute eval --mode approx --digits fix3 'π^2/6'   # 1.645
-claude mcp add nspire-compute -- nspire-compute mcp       # the calculate tool in Claude Code
+nspire-compute eval --json 'factor(x^4-1)'                # JSON reply with exit code
+claude mcp add nspire-compute -- nspire-compute mcp       # add to Claude Code
 ```
 
-Every option, exit code and MCP argument, the mesh capability and what differs from TI: [docs/usage.md](docs/usage.md).
-The agent skill: [skills/nspire-compute](skills/nspire-compute/SKILL.md).
+Other MCP clients:
+
+```json
+{
+  "mcpServers": {
+    "nspire-compute": { "command": "nspire-compute", "args": ["mcp"] }
+  }
+}
+```
+
+### Shared-compute mesh
+
+With `where: auto` (the default), `calculate` asks `shared-compute` for the best free machine announcing
+`tool/nspire-compute`, and computes locally when none is available.
+
+Every option, exit code, mesh capability config, handheld safety rule and difference from TI:
+[docs/usage.md](docs/usage.md). The agent skill: [skills/nspire-compute](skills/nspire-compute/SKILL.md).
 
 ## Building
 
-`cargo build --release`, then `cargo test`, with nspire-desktop and nspire-driver checked out next to this repo. The
-symbolic tests say they were skipped when `giac` is missing. No test reaches a real calculator.
+`cargo build --release --locked`, then `cargo test --locked`. The symbolic tests say they were skipped when `giac` is
+missing. Handheld tests run against nspire-driver's simulator and never contact a real calculator.
 
-<!-- TODO(user): ## Disclosure, in your own words, if you choose to add one. -->
+## Contributing
+
+Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

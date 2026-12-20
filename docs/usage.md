@@ -113,6 +113,8 @@ The probe runs one symbolic entry, so a machine with a missing or broken `giac` 
 
 ## The handheld
 
+This path is experimental, off by default and not yet tested on hardware.
+
 `where: handheld` sends the calculation to the machine that announces a TI-Nspire (`device/nspire`); without
 shared-compute, to this machine. It never falls back to the engine. There, `nspire-compute eval --handheld` types the
 expression into the calculator's Scratchpad and returns a picture of the answer. Use it for TI's own answer, not for
