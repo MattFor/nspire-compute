@@ -70,6 +70,10 @@ const MAX_POWER_DIGITS: f64 = 10_000.0;
 const KEYS_A_CALL: usize = 20;
 /// Most rows typing may change: the entry line, with room for a raised exponent.
 const ENTRY_BAND: usize = 40;
+/// Widest caret and its least height, in pixels: two screens that differ in one such upright bar differ by its blink.
+const CARET: (usize, usize) = (2, 6);
+/// The columns of the Scratchpad's page, without its frame and scroll bar.
+const PAGE: std::ops::Range<usize> = 2..304;
 /// Least share of the screen that changes when the Scratchpad opens over the home screen.
 const APP_OPENED: f64 = 0.2;
 /// Most share of the screen that may differ between the home screen at the start and at the end (the battery icon).
@@ -536,7 +540,7 @@ fn evaluate_on(req: &Request, root: &Path, open: impl FnOnce(Instant) -> Result<
 	let mut opened = None;
 	let outcome = run(handheld.as_mut(), &typed, &PACE, deadline, &mut opened);
 	drop(handheld);
-	// Every run keeps the Scratchpad as A opened it: the reference a check of its empty entry line needs.
+	// Every run keeps the Scratchpad as A opened it, as step 2 judged it.
 	if let Some(png) = opened.and_then(|s| s.to_png().ok()) {
 		keep("scratchpad", &png);
 	}
@@ -564,7 +568,7 @@ fn evaluate_on(req: &Request, root: &Path, open: impl FnOnce(Instant) -> Result<
 /// them and the wait for the answer.
 fn needed(typed: usize) -> Duration {
 	let keys = typed + 3;
-	let shots = 2 * typed.div_ceil(KEYS_A_CALL) + 7;
+	let shots = 2 * typed.div_ceil(KEYS_A_CALL) + 9;
 	KEY_TIME * keys as u32 + SHOT_TIME * shots as u32 + PACE.answer
 }
 
@@ -767,7 +771,9 @@ pub fn run(
 	if is_home(&app) || share_changed(&start, &app) < APP_OPENED {
 		return Err(halt(h, "step 2: A did not open the Scratchpad"));
 	}
-	// Whether the entry line is empty is not checked yet: that needs a screenshot of a real Scratchpad.
+	if let Err(why) = entry_empty(h, &app, pace) {
+		return Err(halt(h, &format!("step 2: {why}; nothing was typed")));
+	}
 	let mut last = app;
 	for chunk in typed.chunks(KEYS_A_CALL) {
 		let now = press(h, chunk, &last, pace, pace.settle, "step 3, typing")?;
@@ -831,6 +837,33 @@ fn press(
 	}
 }
 
+/// Whether the entry line of the Scratchpad `app` is empty. Its caret, found by its blink, says where the line is;
+/// nothing else may stand in the caret's rows. With a history row selected there is no caret.
+fn entry_empty(h: &mut dyn Handheld, app: &Screenshot, pace: &Pace) -> Result<(), String> {
+	let end = Instant::now() + pace.settle;
+	let caret = loop {
+		if let Some(c) = caret(app, &h.shot()?) {
+			break c;
+		}
+		if Instant::now() >= end {
+			return Err(format!(
+				"no caret blinked on the entry line within {} s",
+				pace.settle.as_secs()
+			));
+		}
+		std::thread::sleep(pace.poll);
+	};
+	let blank = (caret.top..=caret.bottom).all(|y| {
+		PAGE.filter(|x| !(caret.left..=caret.right).contains(x))
+			.all(|x| near(pixel(app, x, y), (255, 255, 255)))
+	});
+	if blank {
+		Ok(())
+	} else {
+		Err("the entry line is not empty: clear it on the handheld".into())
+	}
+}
+
 /// The standing rule after a surprise: one Esc, one screenshot, no further key.
 fn halt(h: &mut dyn Handheld, why: &str) -> Stop {
 	h.grace();
@@ -843,7 +876,8 @@ fn halt(h: &mut dyn Handheld, why: &str) -> Stop {
 	Stop { why, png }
 }
 
-/// The screen once it differs from `before` and two looks in a row agree, or `None` after `within`.
+/// The screen once it differs from `before` and two looks in a row agree, or `None` after `within`. A blink of the
+/// caret is no difference.
 fn settle(
 	h: &mut dyn Handheld,
 	before: &Screenshot,
@@ -854,7 +888,7 @@ fn settle(
 	let mut last: Option<Screenshot> = None;
 	loop {
 		let now = h.shot()?;
-		if now.rgb != before.rgb && last.as_ref().is_some_and(|l| l.rgb == now.rgb) {
+		if !same(&now, before) && last.as_ref().is_some_and(|l| same(l, &now)) {
 			return Ok(Some(now));
 		}
 		if Instant::now() >= end {
@@ -904,21 +938,60 @@ fn near(a: Rgb, b: Rgb) -> bool {
 	a.0.abs_diff(b.0) <= 24 && a.1.abs_diff(b.1) <= 24 && a.2.abs_diff(b.2) <= 24
 }
 
+/// A rectangle of the screen, its last column and row inside it.
+struct Area {
+	left: usize,
+	right: usize,
+	top: usize,
+	bottom: usize,
+}
+
+/// The smallest rectangle that holds every difference between `a` and `b`; the whole screen when their sizes differ.
+fn changed(a: &Screenshot, b: &Screenshot) -> Option<Area> {
+	let width = usize::from(b.width);
+	if (a.width, a.height) != (b.width, b.height) {
+		return Some(Area {
+			left: 0,
+			right: width.saturating_sub(1),
+			top: 0,
+			bottom: usize::from(b.height).saturating_sub(1),
+		});
+	}
+	let differ = a.rgb.chunks(3).zip(b.rgb.chunks(3)).enumerate();
+	differ
+		.filter(|(_, (x, y))| x != y)
+		.map(|(i, _)| (i % width, i / width))
+		.fold(None, |area: Option<Area>, (x, y)| {
+			Some(area.map_or(
+				Area {
+					left: x,
+					right: x,
+					top: y,
+					bottom: y,
+				},
+				|a| Area {
+					left: a.left.min(x),
+					right: a.right.max(x),
+					top: a.top,
+					bottom: y,
+				},
+			))
+		})
+}
+
 /// The first and last row that differ between `a` and `b`; every row when their sizes differ.
 fn rows_changed(a: &Screenshot, b: &Screenshot) -> Option<(usize, usize)> {
-	if (a.width, a.height) != (b.width, b.height) {
-		return Some((0, usize::from(b.height).saturating_sub(1)));
-	}
-	let row = 3 * usize::from(a.width);
-	let differ: Vec<usize> = a
-		.rgb
-		.chunks(row.max(1))
-		.zip(b.rgb.chunks(row.max(1)))
-		.enumerate()
-		.filter(|(_, (x, y))| x != y)
-		.map(|(i, _)| i)
-		.collect();
-	Some((*differ.first()?, *differ.last()?))
+	changed(a, b).map(|c| (c.top, c.bottom))
+}
+
+/// The caret, when its blink is all that differs between `a` and `b`.
+fn caret(a: &Screenshot, b: &Screenshot) -> Option<Area> {
+	changed(a, b).filter(|c| c.right - c.left < CARET.0 && (CARET.1..ENTRY_BAND).contains(&(c.bottom - c.top + 1)))
+}
+
+/// Whether `a` and `b` show the same, but for a blink of the caret.
+fn same(a: &Screenshot, b: &Screenshot) -> bool {
+	a == b || caret(a, b).is_some()
 }
 
 /// The share of pixels that differ between `a` and `b` (1 when their sizes differ).
@@ -1132,8 +1205,9 @@ mod tests {
 		s
 	}
 
-	/// A Scratchpad: a block on the entry line per typed key, and after Enter an answer below it.
-	fn scratchpad(typed: usize, entered: bool) -> Screen {
+	/// A Scratchpad: a block on the entry line per typed key, and after Enter an answer below it and an empty entry
+	/// line. `caret`: whether the caret's blink shows it now.
+	fn scratchpad(typed: usize, entered: bool, caret: bool) -> Screen {
 		let mut s = Screen::new(320, 240, 16);
 		s.fill_rect(0, 0, 320, 26, (49, 52, 49));
 		s.fill_rect(0, 26, 320, 214, (255, 255, 255));
@@ -1141,19 +1215,23 @@ mod tests {
 			s.fill_rect(4 + 7 * i, 32, 6, 10, (0, 0, 0));
 		}
 		if entered {
-			s.fill_rect(280, 46, 30, 10, (0, 0, 0));
+			s.fill_rect(270, 46, 30, 10, (0, 0, 0));
+		}
+		if caret {
+			let (x, y) = if entered { (4, 60) } else { (4 + 7 * typed, 31) };
+			s.fill_rect(x, y, 1, 12, (0, 0, 0));
 		}
 		s
 	}
 
 	/// The handheld as the design expects it: A opens the Scratchpad, typed keys show, Enter answers, Home goes home.
-	fn expected(keys: &[Key]) -> Screen {
+	fn expected(keys: &[Key], caret: bool) -> Screen {
 		match keys.last() {
 			None => home(),
 			Some(&k) if k == keys::HOME => home(),
 			Some(_) => {
 				let entered = keys.contains(&keys::ENTER);
-				scratchpad(keys.len() - 1 - usize::from(entered), entered)
+				scratchpad(keys.len() - 1 - usize::from(entered), entered, caret)
 			}
 		}
 	}
@@ -1167,17 +1245,19 @@ mod tests {
 	struct Scripted {
 		dev: Bounded<Device<SimCalculator>>,
 		sim: SimCalculator,
-		screen: fn(&[Key]) -> Screen,
+		screen: fn(&[Key], bool) -> Screen,
+		caret: bool,
 	}
 
 	impl Handheld for Scripted {
 		fn key(&mut self, key: Key) -> Result<(), String> {
-			self.dev.key(key)?;
-			self.sim.set_screen((self.screen)(&self.sim.keys()));
-			Ok(())
+			self.dev.key(key)
 		}
 
+		/// The caret blinks from one look to the next.
 		fn shot(&mut self) -> Result<Screenshot, String> {
+			self.caret = !self.caret;
+			self.sim.set_screen((self.screen)(&self.sim.keys(), self.caret));
 			self.dev.shot()
 		}
 
@@ -1186,13 +1266,13 @@ mod tests {
 		}
 	}
 
-	fn scripted(screen: fn(&[Key]) -> Screen) -> Scripted {
+	fn scripted(screen: fn(&[Key], bool) -> Screen) -> Scripted {
 		let sim = SimCalculator::new(Model::NspireCx2TCas.profile());
-		sim.set_screen(screen(&[]));
 		Scripted {
 			dev: bounded(&sim, later()),
 			sim,
 			screen,
+			caret: false,
 		}
 	}
 
@@ -1260,8 +1340,10 @@ mod tests {
 			opened.is_some_and(|s| !is_home(&s)),
 			"the Scratchpad as A opened it is kept"
 		);
-		// The answer rows only: the answer block (10 rows) and two rows of margin on each side.
-		assert_eq!(&done.png[16..24], &[0, 0, 1, 64, 0, 0, 0, 14]);
+		// The rows that changed: the answer block (10 rows), the entry line above it and the new one below it as far
+		// as the caret showed there, and two rows of margin on each side.
+		assert_eq!(&done.png[16..23], &[0, 0, 1, 64, 0, 0, 0]);
+		assert!((14..=45).contains(&done.png[23]), "{} rows", done.png[23]);
 		// Exponents and fractions are left with Right.
 		assert_eq!(
 			typed_keys("x^2")[7..],
@@ -1270,8 +1352,8 @@ mod tests {
 		assert_eq!(typed_keys("-2")[7], keys::NEG);
 
 		// Back home with the selection moved: the answer stands, the difference is reported, and no Esc follows.
-		let mut h = scripted(|keys| {
-			let mut s = expected(keys);
+		let mut h = scripted(|keys, caret| {
+			let mut s = expected(keys, caret);
 			if keys.contains(&keys::HOME) {
 				s.fill_rect(167, 140, 143, 13, (33, 121, 206));
 			}
@@ -1292,7 +1374,7 @@ mod tests {
 	#[test]
 	fn a_surprise_stops_the_sequence_after_one_esc() {
 		// A opens nothing.
-		let mut h = scripted(|_| home());
+		let mut h = scripted(|_, _| home());
 		let stop = run(&mut h, &typed_keys("1+1"), &FAST, later(), &mut None)
 			.err()
 			.expect("stopped");
@@ -1304,9 +1386,34 @@ mod tests {
 		);
 		assert!(stop.png.is_some());
 
+		// Text left on the entry line, or a caret in an empty box there; a history row selected, so no caret.
+		let left: fn(&[Key], bool) -> Screen = |keys, caret| match keys {
+			[] => home(),
+			_ => scratchpad(3, false, caret),
+		};
+		let boxed: fn(&[Key], bool) -> Screen = |keys, caret| {
+			let mut s = expected(keys, caret);
+			if !keys.is_empty() {
+				s.fill_rect(9, 31, 1, 12, (0, 0, 0));
+			}
+			s
+		};
+		for (screen, why) in [
+			(left, "not empty"),
+			(boxed, "not empty"),
+			(|keys, _| expected(keys, false), "no caret"),
+		] {
+			let mut h = scripted(screen);
+			let stop = run(&mut h, &typed_keys("1+1"), &FAST, later(), &mut None)
+				.err()
+				.expect("stopped");
+			assert_eq!(h.sim.keys(), [keys::A, keys::ESC], "{}", stop.why);
+			assert!(stop.why.starts_with("step 2") && stop.why.contains(why), "{}", stop.why);
+		}
+
 		// A dialog covers the screen while typing.
-		let mut h = scripted(|keys| {
-			let mut s = expected(keys);
+		let mut h = scripted(|keys, caret| {
+			let mut s = expected(keys, caret);
 			if keys.len() > 3 {
 				s.fill_rect(40, 60, 240, 120, (200, 200, 200));
 			}
@@ -1321,17 +1428,20 @@ mod tests {
 		assert!(stop.why.starts_with("step 3"), "{}", stop.why);
 
 		// Not the home screen at the start: no key at all, not even Esc.
-		let mut h = scripted(|keys| scratchpad(keys.len(), false));
+		let mut h = scripted(|keys, caret| scratchpad(keys.len(), false, caret));
 		let stop = run(&mut h, &typed, &FAST, later(), &mut None).err().expect("stopped");
 		assert!(h.sim.keys().is_empty());
 		assert!(stop.why.starts_with("step 1"), "{}", stop.why);
 
-		// No answer within the wait: one Esc after Enter.
-		let mut h = scripted(|keys| {
+		// No answer within the wait, and the caret's blink is none: one Esc after Enter.
+		let mut h = scripted(|keys, caret| {
 			let typed = keys.iter().filter(|&&k| k != keys::ENTER && k != keys::A).count();
-			scratchpad(typed, false)
+			if keys.is_empty() {
+				home()
+			} else {
+				scratchpad(typed, false, caret)
+			}
 		});
-		h.sim.set_screen(home());
 		let stop = run(&mut h, &typed, &FAST, later(), &mut None).err().expect("stopped");
 		assert_eq!(h.sim.keys().last(), Some(&keys::ESC));
 		assert_eq!(h.sim.keys()[h.sim.keys().len() - 2], keys::ENTER);
