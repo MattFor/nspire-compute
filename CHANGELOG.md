@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The experimental handheld mode stops before it types when the Scratchpad's entry line holds text or cannot be found.
+- `calculate` says plainly that no machine on the mesh has `nspire-compute` when it computes here for that reason.
+
 ## [1.0.0] - 01:53 CET 20-12-2026
 
 First release.

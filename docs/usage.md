@@ -225,8 +225,8 @@ The probe reads only the USB IDs that Linux lists; shared-compute runs it again 
 
 ## What differs from TI
 
-The CAS layer matches TI's own answers in about 89 % of the reference guide's examples, and gives the right value in
-another 7 %. Where it differs, it is in form, mostly: see
+The CAS layer matches TI's own answers in about nine of ten examples of the reference guide, and gives the right value
+in most of the others. Where it differs, it is in form, mostly: see
 [nspire-cas](https://github.com/MattFor/nspire-desktop/tree/master/crates/nspire-cas#fidelity) for the list. Known
 gaps:
 
