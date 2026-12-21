@@ -143,7 +143,7 @@ async fn handheld_goes_to_the_machine_that_announces_one() {
 	let r = call(&client, json!({ "expression": "1+1", "where": "handheld" })).await;
 	assert_eq!(r.is_error, Some(true));
 	assert!(
-		text(&r).contains("no machine with a TI-Nspire") && text(&r).contains("fast: lacks device/nspire"),
+		text(&r).contains("no machine with a TI-Nspire") && text(&r).contains("on the mesh has device/nspire"),
 		"{}",
 		text(&r)
 	);
@@ -228,6 +228,21 @@ async fn falls_back_here_when_the_mesh_cannot_take_it() {
 	assert_eq!(a["machine"], "here");
 	assert!(a["note"].as_str().is_some_and(|n| n.contains("busy: full now")), "{a}");
 	assert_eq!(recorded(&mesh, "run"), None);
+
+	// No machine has it.
+	std::fs::write(
+		mesh.join("where.json"),
+		r#"[{"node": "pi", "score": 0.0, "notes": ["lacks tool/nspire-compute"], "eligible": false}]"#,
+	)
+	.expect("written");
+	let a = answer(&client, json!({ "expression": "2+3" })).await;
+	assert_eq!(a["machine"], "here");
+	assert!(
+		a["note"]
+			.as_str()
+			.is_some_and(|n| n.contains("no machine on the mesh has tool/nspire-compute")),
+		"{a}"
+	);
 
 	// The job fails on the way.
 	std::fs::write(mesh.join("where.json"), common::WHERE).expect("written");

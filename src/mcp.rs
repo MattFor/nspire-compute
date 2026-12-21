@@ -234,17 +234,24 @@ struct Placement {
 /// The best machine the mesh offers now for `cap`, or why there is none.
 async fn best_node(cap: &str) -> Result<String, String> {
 	let out = output(Command::new("shared-compute").args(["where", "--json", cap]), ASK).await?;
-	if out.code != Some(0) {
-		return Err(format!("shared-compute where failed: {}", last_line(&out.stderr)));
-	}
-	let list: Vec<Placement> =
-		serde_json::from_slice(&out.stdout).map_err(|e| format!("shared-compute where gave no list: {e}"))?;
+	// With no machine for `cap` it exits 1, and the list still says why.
+	let list: Vec<Placement> = match serde_json::from_slice(&out.stdout) {
+		Ok(list) => list,
+		Err(_) if out.code != Some(0) => {
+			return Err(format!("shared-compute where failed: {}", last_line(&out.stderr)));
+		}
+		Err(e) => return Err(format!("shared-compute where gave no list: {e}")),
+	};
 	if let Some(best) = list
 		.iter()
 		.filter(|p| p.eligible)
 		.max_by(|a, b| a.score.total_cmp(&b.score))
 	{
 		return Ok(best.node.clone());
+	}
+	let lacks = format!("lacks {cap}");
+	if list.iter().all(|p| p.notes.contains(&lacks)) {
+		return Err(format!("no machine on the mesh has {cap}"));
 	}
 	let why: Vec<String> = list
 		.iter()

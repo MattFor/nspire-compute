@@ -99,8 +99,8 @@ computed again here. A job that gives no answer in its limit plus 10 s ends the 
 computed here. A cancelled call stops the `shared-compute run` here; the job on the other machine stops at its own
 limit.
 
-Each machine that should take calculations declares the capability in its shared-compute `config.toml`, then runs
-`shared-compute daemon --reload`:
+Each machine that should take calculations declares the capability in its shared-compute `config.toml`. A new
+capability needs `shared-compute daemon --restart`, which stops the jobs that run there (`--reload` does not add it):
 
 ```toml
 [[capability]]
@@ -170,7 +170,7 @@ handheld during a call. Keys go at the driver's pace (250 ms apart), at most 20 
 | Step | Keys           | The screenshot must show                                          |
 |------|----------------|-------------------------------------------------------------------|
 | 1    | none           | The home screen with no dialog (the app tiles, the menu gap dark) |
-| 2    | `A`            | Not the home screen: the Scratchpad fills the screen (see below)  |
+| 2    | `A`            | Not the home screen, and an empty entry line (see below)          |
 | 3    | the expression | A change in one band of at most 40 rows: the entry line           |
 | 4    | `Enter`        | A change that holds still, within 10 s                            |
 | 5    | `Home`         | The home screen, as at step 1                                     |
@@ -180,10 +180,10 @@ report that names the step. Step 1 presses nothing, not even `Esc`, because a di
 presses no `Esc` when the home screen shows but differs from step 1 (a moved selection): it only reports it. Each stop
 saves its screenshot as `stop-*.png` in `$XDG_RUNTIME_DIR/nspire-compute/` and names it.
 
-Step 2 does not yet check that the entry line is empty: no screenshot of a real Scratchpad exists to check it
-against. Text left on the entry line (by hand, or by a call stopped while it typed) gets the new keys after it, and
-the answer image shows that. Every run saves the Scratchpad as `A` opened it (`scratchpad-*.png`), the reference
-that check needs.
+Step 2 finds the entry line by the blink of its caret. Nothing else may stand in the caret's rows: text left there
+(by hand, or by a call stopped while it typed) stops the sequence before it types. So does a Scratchpad with no caret,
+as when a history row is selected. The drawing it expects is the one of TI's computer software; if the caret of the
+handheld is another, every call stops at step 2. Every run saves the Scratchpad as `A` opened it (`scratchpad-*.png`).
 
 The checks were proven against nspire-driver's simulator: the keys and screenshots go over its link protocol, but it
 has no Scratchpad, so the tests draw each screen from a script. The first run on a real handheld is a supervised one.
