@@ -113,8 +113,8 @@ The probe runs one symbolic entry, so a machine with a missing or broken `giac` 
 
 ## The handheld
 
-This path is experimental and off by default. On hardware only `1+1` and `x^2+1` are tested, on a TI-Nspire CX II-T
-CAS with OS 6.4. The brackets for fractions (below) are not.
+This path is experimental and off by default. On hardware only `1+1`, `x^2+1` and `1/2+3` are tested, on a TI-Nspire
+CX II-T CAS with OS 6.4, with a screenshot after every key. Up to 20 keys between two screenshots, as below, are not.
 
 `where: handheld` sends the calculation to the machine that announces a TI-Nspire (`device/nspire`); without
 shared-compute, to this machine. It never falls back to the engine. There, `nspire-compute eval --handheld` types the
@@ -172,7 +172,7 @@ handheld during a call. Keys go at the driver's pace (250 ms apart), at most 20 
 |------|----------------|-------------------------------------------------------------------|
 | 1    | none           | The home screen with no dialog (the app tiles, the menu gap dark) |
 | 2    | `A`            | Not the home screen, and an empty entry line (see below)          |
-| 3    | the expression | A change in one band of at most 40 rows: the entry line           |
+| 3    | the expression | The Scratchpad in front, the caret behind the typed text          |
 | 4    | `Enter`        | A change that holds still, within 10 s                            |
 | 5    | `Home`         | The home screen with no dialog                                    |
 
@@ -181,10 +181,14 @@ report that names the step. Step 1 presses nothing, not even `Esc`, because a di
 stop saves its screenshot as `stop-*.png` in `$XDG_RUNTIME_DIR/nspire-compute/` and names it. After a call, the home
 screen has Calculate selected, whatever was selected before.
 
-Step 2 finds the entry line by the blink of its caret. Nothing else may stand before the caret or in the 40 columns
-after it: text left there (by hand, or by a call stopped while it typed) stops the sequence before it types. The mouse
-pointer farther along the line does not. A Scratchpad with no caret, as when a history row is selected, stops it too.
-Every run saves the Scratchpad as `A` opened it (`scratchpad-*.png`).
+Step 2 finds the entry line by the blink of its caret. No text may stand before the caret or right behind it: text left
+there (by hand, or by a call stopped while it typed) stops the sequence before it types. A stop in step 3 leaves such
+text: open the Scratchpad and delete it by hand. A Scratchpad with no caret, as when a history row is selected, stops
+it too. Every run saves the Scratchpad as `A` opened it (`scratchpad-*.png`).
+
+Step 3 checks the screen before every further key, `Enter` too. The caret must blink behind text. Above the entry line
+stands the history as `A` showed it, moved up when the entry pushes a full page. Below the entry the page is empty.
+Anything else, such as a dialog, stops the sequence. The mouse pointer may stand anywhere but on the caret.
 
 The tests use nspire-driver's simulator: the keys and screenshots go over its link protocol, but it has no Scratchpad,
 so the tests draw each screen from a script.

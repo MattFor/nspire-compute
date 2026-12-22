@@ -68,15 +68,23 @@ const MAX_POWER_DIGITS: f64 = 10_000.0;
 
 /// Most keys pressed between two screenshots.
 const KEYS_A_CALL: usize = 20;
-/// Most rows typing may change: the entry line, with room for a raised exponent.
-const ENTRY_BAND: usize = 40;
-/// Widest caret and its least height, in pixels: two screens that differ in one such upright bar differ by its blink.
-const CARET: (usize, usize) = (2, 6);
-/// The columns of the Scratchpad's page, without its frame and scroll bar.
+/// Widest caret and its heights, in pixels: two screens that differ in one such upright bar differ by its blink.
+const CARET: (usize, std::ops::Range<usize>) = (2, 6..40);
+/// The columns and rows of the Scratchpad's page, without its tabs, frame and scroll bar.
 const PAGE: std::ops::Range<usize> = 2..304;
-/// How many columns behind the caret must be blank on an empty entry line. Text there starts at the caret; farther
+const PAGE_ROWS: std::ops::Range<usize> = 28..239;
+/// The columns of the tabs and the title over the page, left of the battery, which changes by itself.
+const TITLE: std::ops::Range<usize> = 0..240;
+/// How many columns beside the caret tell what it stands at: text ends or starts within three columns of it. Farther
 /// off, the mouse pointer may stand.
-const BEHIND_CARET: usize = 40;
+const BESIDE_CARET: usize = 12;
+/// How far the entry's own text may reach above an empty line's caret, and below a caret in an exponent, in rows.
+const ENTRY_MARGIN: usize = 24;
+/// How far an entry may scroll a full page, in rows.
+const MAX_SCROLL: usize = 60;
+/// Most pixels off the entry line that may differ from what must be there: the mouse pointer has about 60 and counts
+/// twice after a scroll. A dialog of the handheld has over 2000.
+const POINTER: usize = 200;
 /// Least share of the screen that changes when the Scratchpad opens over the home screen.
 const APP_OPENED: f64 = 0.2;
 /// How long another program may hold the hardware lock before a call gives up.
@@ -775,14 +783,20 @@ pub fn run(
 	if is_home(&app) || share_changed(&start, &app) < APP_OPENED {
 		return Err(halt(h, "step 2: A did not open the Scratchpad"));
 	}
-	if let Err(why) = entry_empty(h, &app, pace) {
-		return Err(halt(h, &format!("step 2: {why}; nothing was typed")));
-	}
-	let mut last = app;
-	for chunk in typed.chunks(KEYS_A_CALL) {
+	let entry = match entry_empty(h, &app, pace) {
+		Ok(caret) => caret,
+		Err(why) => return Err(halt(h, &format!("step 2: {why}; nothing was typed"))),
+	};
+	let mut last = app.clone();
+	let mut rest = typed;
+	while !rest.is_empty() {
+		// An empty exponent box shows no caret, so `^` goes with the key after it.
+		let most = rest.len().min(KEYS_A_CALL);
+		let (chunk, later) = rest.split_at(most - usize::from(most > 1 && rest[most - 1] == keys::POWER));
+		rest = later;
 		let now = press(h, chunk, &last, pace, pace.settle, "step 3, typing")?;
-		if !rows_changed(&last, &now).is_some_and(|(top, bottom)| bottom - top < ENTRY_BAND) {
-			return Err(halt(h, "step 3: typing changed more than the entry line"));
+		if let Err(why) = find_caret(h, &now, pace).and_then(|caret| still_typing(&app, &entry, &now, &caret)) {
+			return Err(halt(h, &format!("step 3: {why}")));
 		}
 		last = now;
 	}
@@ -837,13 +851,13 @@ fn press(
 	}
 }
 
-/// Whether the entry line of the Scratchpad `app` is empty. Its caret, found by its blink, says where the line is;
-/// nothing else may stand before it or close behind it. With a history row selected there is no caret.
-fn entry_empty(h: &mut dyn Handheld, app: &Screenshot, pace: &Pace) -> Result<(), String> {
+/// Where the caret of `shown` stands, found by its blink. With a history row selected, or a dialog in front, the entry
+/// line has none.
+fn find_caret(h: &mut dyn Handheld, shown: &Screenshot, pace: &Pace) -> Result<Area, String> {
 	let end = Instant::now() + pace.settle;
-	let caret = loop {
-		if let Some(c) = caret(app, &h.shot()?) {
-			break c;
+	loop {
+		if let Some(c) = caret(shown, &h.shot()?) {
+			return Ok(c);
 		}
 		if Instant::now() >= end {
 			return Err(format!(
@@ -852,16 +866,56 @@ fn entry_empty(h: &mut dyn Handheld, app: &Screenshot, pace: &Pace) -> Result<()
 			));
 		}
 		std::thread::sleep(pace.poll);
+	}
+}
+
+/// Whether the columns `beside` hold text in the rows of `caret`.
+fn text_beside(s: &Screenshot, caret: &Area, mut beside: std::ops::Range<usize>) -> bool {
+	beside.any(|x| (caret.top..=caret.bottom).any(|y| !near(pixel(s, x, y), WHITE)))
+}
+
+/// The caret on the entry line of the Scratchpad `app`, when that line is empty: no text before it or behind it.
+fn entry_empty(h: &mut dyn Handheld, app: &Screenshot, pace: &Pace) -> Result<Area, String> {
+	let caret = find_caret(h, app, pace)?;
+	if text_beside(app, &caret, PAGE.start..caret.left)
+		|| text_beside(app, &caret, caret.right + 1..caret.right + BESIDE_CARET)
+	{
+		return Err("the entry line is not empty: clear it on the handheld".into());
+	}
+	Ok(caret)
+}
+
+/// What must hold before the next key: the Scratchpad is in front, with no dialog, and `caret` stands behind the typed
+/// text. The entry line is the last line of the page. So `now` shows what `app` showed above its empty line (`entry`),
+/// moved up as far as the entry pushed it, and nothing below the entry. The mouse pointer may stand anywhere.
+fn still_typing(app: &Screenshot, entry: &Area, now: &Screenshot, caret: &Area) -> Result<(), String> {
+	if !text_beside(now, caret, caret.left.saturating_sub(BESIDE_CARET)..caret.left) {
+		return Err("the caret does not stand behind the typed text".into());
+	}
+	let below = caret.bottom + ENTRY_MARGIN;
+	let differ = |columns: std::ops::Range<usize>, rows: std::ops::Range<usize>, want: &dyn Fn(usize, usize) -> Rgb| {
+		rows.flat_map(|y| columns.clone().map(move |x| (x, y)))
+			.filter(|&(x, y)| !near(pixel(now, x, y), want(x, y)))
+			.count()
 	};
-	let blank = (caret.top..=caret.bottom).all(|y| {
-		(PAGE.start..PAGE.end.min(caret.right + BEHIND_CARET))
-			.filter(|x| !(caret.left..=caret.right).contains(x))
-			.all(|x| near(pixel(app, x, y), (255, 255, 255)))
-	});
-	if blank {
+	let fixed =
+		differ(TITLE, 0..PAGE_ROWS.start, &|x, y| pixel(app, x, y)) + differ(PAGE, below..PAGE_ROWS.end, &|_, _| WHITE);
+	// Only an entry at the end of the page pushes it.
+	let most = if below + ENTRY_MARGIN < PAGE_ROWS.end {
+		0
+	} else {
+		MAX_SCROLL
+	};
+	let history = entry.top.saturating_sub(ENTRY_MARGIN);
+	let moved = |up| {
+		differ(PAGE, PAGE_ROWS.start..history.saturating_sub(up), &|x, y| {
+			pixel(app, x, y + up)
+		})
+	};
+	if fixed <= POINTER && (0..=most).any(|up| fixed + moved(up) <= POINTER) {
 		Ok(())
 	} else {
-		Err("the entry line is not empty: clear it on the handheld".into())
+		Err("the screen shows more than the Scratchpad and the typed text".into())
 	}
 }
 
@@ -901,6 +955,8 @@ fn settle(
 }
 
 type Rgb = (u8, u8, u8);
+
+const WHITE: Rgb = (255, 255, 255);
 
 /// The seven app tiles of a CX II home screen on OS 6.4, as a capture of the real handheld shows them: 34 px squares
 /// at x = 23 + 40 i, y = 171, in these colours.
@@ -987,7 +1043,7 @@ fn rows_changed(a: &Screenshot, b: &Screenshot) -> Option<(usize, usize)> {
 
 /// The caret, when its blink is all that differs between `a` and `b`.
 fn caret(a: &Screenshot, b: &Screenshot) -> Option<Area> {
-	changed(a, b).filter(|c| c.right - c.left < CARET.0 && (CARET.1..ENTRY_BAND).contains(&(c.bottom - c.top + 1)))
+	changed(a, b).filter(|c| c.right - c.left < CARET.0 && CARET.1.contains(&(c.bottom - c.top + 1)))
 }
 
 /// Whether `a` and `b` show the same, but for a blink of the caret.
@@ -1256,10 +1312,13 @@ mod tests {
 		Bounded::new(dev, deadline, None)
 	}
 
+	/// The screen after some keys, with the caret's blink on or off.
+	type Script = Box<dyn Fn(&[Key], bool) -> Screen>;
+
 	struct Scripted {
 		dev: Bounded<Device<SimCalculator>>,
 		sim: SimCalculator,
-		screen: fn(&[Key], bool) -> Screen,
+		screen: Script,
 		caret: bool,
 	}
 
@@ -1280,12 +1339,12 @@ mod tests {
 		}
 	}
 
-	fn scripted(screen: fn(&[Key], bool) -> Screen) -> Scripted {
+	fn scripted(screen: impl Fn(&[Key], bool) -> Screen + 'static) -> Scripted {
 		let sim = SimCalculator::new(Model::NspireCx2TCas.profile());
 		Scripted {
 			dev: bounded(&sim, later()),
 			sim,
-			screen,
+			screen: Box::new(screen),
 			caret: false,
 		}
 	}
@@ -1365,6 +1424,12 @@ mod tests {
 		);
 		assert_eq!(typed_keys("-2")[7], keys::NEG);
 
+		// An empty exponent box shows no caret, so `^`, here the 20th key, goes with the key after it.
+		let mut h = scripted(|keys, caret| expected(keys, caret && keys.last() != Some(&keys::POWER)));
+		let done = run(&mut h, &typed_keys("1+1+1+1+1+12^2"), &FAST, later(), &mut None);
+		assert!(done.map_err(|s| s.why).expect("answered").late.is_none());
+		assert_eq!(h.sim.keys()[20], keys::POWER);
+
 		// The mouse pointer in the rows of the entry line is not text on it.
 		let mut h = scripted(|keys, caret| {
 			let mut s = expected(keys, caret);
@@ -1377,6 +1442,119 @@ mod tests {
 			.map_err(|s| s.why)
 			.expect("answered");
 		assert!(done.late.is_none());
+	}
+
+	/// A Scratchpad with `rows` history rows and `typed` characters behind them. The ninth is `tall` rows taller than
+	/// the others and pushes a full page up; with `raised`, the last one and the caret stand in an exponent.
+	#[derive(Clone, Copy, Debug)]
+	struct Page {
+		rows: usize,
+		tall: usize,
+		raised: bool,
+		pointer: (usize, usize),
+		dialog: bool,
+	}
+
+	impl Page {
+		fn draw(self, typed: usize, caret: bool) -> Screen {
+			let mut s = Screen::new(320, 240, 16);
+			s.fill_rect(0, 0, 320, 240, (255, 255, 255));
+			let tall = if typed > 8 { self.tall } else { 0 };
+			let line = (36 + 20 * self.rows).min(226 - tall);
+			let up = 36 + 20 * self.rows - line;
+			for i in 0..self.rows {
+				s.fill_rect(4, 36 + 20 * i - up, 90 + 10 * i, 10, (0, 0, 0));
+			}
+			s.fill_rect(0, 0, 320, 26, (49, 52, 49));
+			let raise = if self.raised && typed > 0 { 6 } else { 0 };
+			for i in 0..typed {
+				let y = if i + 1 == typed { line - raise } else { line };
+				s.fill_rect(4 + 7 * i, y, 6, if i == 8 { 10 + tall } else { 10 }, (0, 0, 0));
+			}
+			s.fill_rect(self.pointer.0, self.pointer.1, 9, 7, (0, 0, 0));
+			if self.dialog {
+				s.fill_rect(40, 60, 240, 120, (200, 200, 200));
+				s.fill_rect(42, 62, 236, 116, (255, 255, 255));
+				s.fill_rect(50, 70, 120, 8, (0, 0, 0));
+				s.fill_rect(135, 145, 50, 24, (33, 121, 206));
+			}
+			if caret {
+				s.fill_rect(4 + 7 * typed, line - raise - 1, 1, 12, (0, 0, 0));
+			}
+			s
+		}
+	}
+
+	#[test]
+	fn the_page_may_move_while_typing_but_a_dialog_stops_it() {
+		let shot = |s: Screen| Screenshot {
+			width: s.width,
+			height: s.height,
+			rgb: s.to_rgb(),
+		};
+		let pointers = [(126, 100), (75, 218), (200, 30), (290, 230), (100, 190)];
+		for (rows, tall, raised) in [0, 4, 9]
+			.into_iter()
+			.flat_map(|r| [0, 12, 30].map(|t| (r, t)))
+			.flat_map(|(r, t)| [false, true].map(|p| (r, t, p)))
+		{
+			for pointer in pointers {
+				let page = Page {
+					rows,
+					tall,
+					raised,
+					pointer,
+					dialog: false,
+				};
+				let (app, off) = (shot(page.draw(0, true)), shot(page.draw(0, false)));
+				let entry = caret(&app, &off).expect("the empty line's caret");
+				for typed in [1, 9, 20] {
+					let (now, off) = (shot(page.draw(typed, true)), shot(page.draw(typed, false)));
+					let at = caret(&now, &off).expect("the caret behind the text");
+					assert_eq!(still_typing(&app, &entry, &now, &at), Ok(()), "{page:?}, {typed} typed");
+					// Also when the caret still blinks behind the dialog.
+					let covered = Page { dialog: true, ..page };
+					let (now, off) = (shot(covered.draw(typed, true)), shot(covered.draw(typed, false)));
+					let stop = caret(&now, &off).map(|at| still_typing(&app, &entry, &now, &at));
+					assert!(!matches!(stop, Some(Ok(()))), "{covered:?}, {typed} typed");
+				}
+			}
+		}
+
+		// The whole sequence on a full page.
+		let full = Page {
+			rows: 9,
+			tall: 12,
+			raised: false,
+			pointer: (126, 100),
+			dialog: false,
+		};
+		let screen = move |page: Page| {
+			move |keys: &[Key], caret: bool| match keys.len() {
+				0 => home(),
+				_ if keys.contains(&keys::ENTER) => expected(keys, caret),
+				n => Page {
+					dialog: page.dialog && n > 3,
+					..page
+				}
+				.draw(n - 1, caret),
+			}
+		};
+		let done = run(
+			&mut scripted(screen(full)),
+			&typed_keys("1+1"),
+			&FAST,
+			later(),
+			&mut None,
+		);
+		assert!(done.map_err(|s| s.why).expect("answered").late.is_none());
+		let mut h = scripted(screen(Page { dialog: true, ..full }));
+		let stop = run(&mut h, &typed_keys("1+1"), &FAST, later(), &mut None)
+			.err()
+			.expect("stopped");
+		assert!(stop.why.starts_with("step 3: the screen shows more"), "{}", stop.why);
+		assert_eq!(h.sim.keys().last(), Some(&keys::ESC));
+		assert!(!h.sim.keys().contains(&keys::ENTER));
 	}
 
 	#[test]
