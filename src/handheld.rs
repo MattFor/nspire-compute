@@ -74,10 +74,11 @@ const ENTRY_BAND: usize = 40;
 const CARET: (usize, usize) = (2, 6);
 /// The columns of the Scratchpad's page, without its frame and scroll bar.
 const PAGE: std::ops::Range<usize> = 2..304;
+/// How many columns behind the caret must be blank on an empty entry line. Text there starts at the caret; farther
+/// off, the mouse pointer may stand.
+const BEHIND_CARET: usize = 40;
 /// Least share of the screen that changes when the Scratchpad opens over the home screen.
 const APP_OPENED: f64 = 0.2;
-/// Most share of the screen that may differ between the home screen at the start and at the end (the battery icon).
-const SAME_HOME: f64 = 0.01;
 /// How long another program may hold the hardware lock before a call gives up.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 const LOCK_POLL: Duration = Duration::from_millis(100);
@@ -427,10 +428,16 @@ fn visit(n: &MathNode, f: &mut dyn FnMut(&MathNode)) {
 	}
 }
 
-/// The strokes that type `row`. `^` opens an exponent and `/` makes a fraction of the operand before the caret, so
-/// Right leaves each one; a numerator of more than one element goes in brackets, so `/` takes all of it.
+/// The strokes that type `row`. `^` opens an exponent, which Right leaves. `/` stays on the line, so a fraction beside
+/// other elements goes in brackets, and so does each part of it that is not one character.
 fn strokes(row: &Row, out: &mut Vec<Stroke>) -> Result<(), String> {
 	let chars = |s: &str, out: &mut Vec<Stroke>| out.extend(s.chars().map(Stroke::Char));
+	let bracketed = |row: &Row, out: &mut Vec<Stroke>| {
+		out.push(Stroke::Char('('));
+		strokes(row, out)?;
+		out.push(Stroke::Char(')'));
+		Ok::<(), String>(())
+	};
 	for e in row {
 		let Elem::Tpl(t) = e else {
 			if let Elem::Char(c) = e {
@@ -439,28 +446,24 @@ fn strokes(row: &Row, out: &mut Vec<Stroke>) -> Result<(), String> {
 			continue;
 		};
 		match (&t.kind, t.slots.as_slice()) {
-			(Kind::Paren { .. }, [inner]) => {
-				out.push(Stroke::Char('('));
-				strokes(inner, out)?;
-				out.push(Stroke::Char(')'));
-			}
+			(Kind::Paren { .. }, [inner]) => bracketed(inner, out)?,
 			(Kind::Power, [exponent]) => {
 				out.push(Stroke::Char('^'));
 				strokes(exponent, out)?;
 				out.push(Stroke::Right);
 			}
+			(Kind::Fraction, [_, _]) if row.len() > 1 => bracketed(&vec![e.clone()], out)?,
 			(Kind::Fraction, [num, den]) => {
-				let wrap = num.len() > 1;
-				if wrap {
-					out.push(Stroke::Char('('));
+				for (i, part) in [num, den].into_iter().enumerate() {
+					if i > 0 {
+						out.push(Stroke::Char('/'));
+					}
+					if matches!(part.as_slice(), [Elem::Char(_)]) {
+						strokes(part, out)?;
+					} else {
+						bracketed(part, out)?;
+					}
 				}
-				strokes(num, out)?;
-				if wrap {
-					out.push(Stroke::Char(')'));
-				}
-				out.push(Stroke::Char('/'));
-				strokes(den, out)?;
-				out.push(Stroke::Right);
 			}
 			(Kind::Call(name), args) => {
 				chars(name, out);
@@ -481,11 +484,12 @@ fn strokes(row: &Row, out: &mut Vec<Stroke>) -> Result<(), String> {
 	Ok(())
 }
 
-/// What `strokes` give in Nspire Desktop's model of TI's entry line.
+/// What `strokes` give in Nspire Desktop's model of TI's entry line, with `/` flat as on the handheld.
 fn replay(strokes: &[Stroke]) -> Option<MathNode> {
 	let mut ed = Editor::new();
 	for s in strokes {
 		match s {
+			Stroke::Char('/') => ed.insert(vec![Elem::Char('/')]),
 			Stroke::Char(c) => ed.type_char(*c),
 			Stroke::Right => {
 				ed.right(false);
@@ -732,7 +736,7 @@ pub const PACE: Pace = Pace {
 pub struct Done {
 	/// The rows that changed when Enter was pressed: the entry and its answer.
 	pub png: Vec<u8>,
-	/// The stop after the answer: the home screen at the end did not match the one at the start.
+	/// The stop after the answer: Home did not show the home screen.
 	pub late: Option<Stop>,
 }
 
@@ -798,12 +802,8 @@ pub fn run(
 		return Err(halt(h, "step 4: the answer rows could not be encoded"));
 	};
 	let late = match press(h, &[keys::HOME], &shown, pace, pace.settle, "step 5, Home") {
-		Ok(end) if is_home(&end) && share_changed(&start, &end) <= SAME_HOME => None,
-		// The home screen, but not as at the start (a moved selection): reported with no key, as in step 1.
-		Ok(end) if is_home(&end) => Some(Stop {
-			why: "step 5: the home screen at the end differs from the one at the start; no key was pressed".into(),
-			png: end.to_png().ok(),
-		}),
+		// Not compared with the start: after the Scratchpad the handheld selects Calculate.
+		Ok(end) if is_home(&end) => None,
 		Ok(_) => Some(halt(h, "step 5: Home did not show the home screen")),
 		Err(stop) => Some(stop),
 	};
@@ -838,7 +838,7 @@ fn press(
 }
 
 /// Whether the entry line of the Scratchpad `app` is empty. Its caret, found by its blink, says where the line is;
-/// nothing else may stand in the caret's rows. With a history row selected there is no caret.
+/// nothing else may stand before it or close behind it. With a history row selected there is no caret.
 fn entry_empty(h: &mut dyn Handheld, app: &Screenshot, pace: &Pace) -> Result<(), String> {
 	let end = Instant::now() + pace.settle;
 	let caret = loop {
@@ -854,7 +854,8 @@ fn entry_empty(h: &mut dyn Handheld, app: &Screenshot, pace: &Pace) -> Result<()
 		std::thread::sleep(pace.poll);
 	};
 	let blank = (caret.top..=caret.bottom).all(|y| {
-		PAGE.filter(|x| !(caret.left..=caret.right).contains(x))
+		(PAGE.start..PAGE.end.min(caret.right + BEHIND_CARET))
+			.filter(|x| !(caret.left..=caret.right).contains(x))
 			.all(|x| near(pixel(app, x, y), (255, 255, 255)))
 	});
 	if blank {
@@ -914,7 +915,7 @@ const TILES: [Rgb; 7] = [
 ];
 
 /// Whether `s` is the home screen with no dialog: every app tile in place, and the gap between the two menu columns
-/// (x = 150) dark from top to bottom, where a dialog would cover it.
+/// (x = 160; the selection bars end at 152 and start at 167) dark from top to bottom, where a dialog would cover it.
 pub fn is_home(s: &Screenshot) -> bool {
 	(s.width, s.height) == (320, 240)
 		&& TILES.iter().enumerate().all(|(i, &c)| {
@@ -923,7 +924,7 @@ pub fn is_home(s: &Screenshot) -> bool {
 				.iter()
 				.all(|&(dx, dy)| near(pixel(s, x + dx, 171 + dy), c))
 		})
-		&& [60, 100, 140].iter().all(|&y| near(pixel(s, 150, y), (0, 0, 0)))
+		&& [60, 100, 140].iter().all(|&y| near(pixel(s, 160, y), (0, 0, 0)))
 }
 
 fn pixel(s: &Screenshot, x: usize, y: usize) -> Rgb {
@@ -1092,9 +1093,14 @@ mod tests {
 		let plain: Vec<Stroke> = "string(x^2+1)".chars().map(Stroke::Char).collect();
 		assert_ne!(replay(&plain).as_ref().map(to_linear).as_deref(), Some("string(x^2+1)"));
 		assert_eq!(planned("x^2+1").as_deref(), Ok("string(x^2→+1)"));
-		assert_eq!(planned("1/2+3").as_deref(), Ok("string(1/2→+3)"));
-		assert_eq!(planned("(x+1)/(x-1)").as_deref(), Ok("string((x+1)/x-1→)"));
-		assert_eq!(planned("12/5").as_deref(), Ok("string((12)/5→)"));
+		// `/` stays on the line, so brackets keep each part together and Right would leave string().
+		assert_eq!(planned("1/2+3").as_deref(), Ok("string((1/2)+3)"));
+		assert_eq!(planned("(x+1)/(x-1)").as_deref(), Ok("string((x+1)/(x-1))"));
+		assert_eq!(planned("12/5").as_deref(), Ok("string((12)/5)"));
+		assert_eq!(planned("a/(b/c)").as_deref(), Ok("string(a/(b/c))"));
+		assert_eq!(planned("2*(1/2)").as_deref(), Ok("string(2*(1/2))"));
+		assert_eq!(planned("2^(1/2)*3").as_deref(), Ok("string(2^1/2→*3)"));
+		assert_eq!(planned("-1/2").as_deref(), Ok("string((−1)/2)"));
 		assert_eq!(planned("-3*2").as_deref(), Ok("string(−3*2)"));
 		assert_eq!(planned("expand((x+1)^2)").as_deref(), Ok("string(expand((x+1)^2→))"));
 		let exact = DisplaySettings {
@@ -1103,7 +1109,7 @@ mod tests {
 		};
 		assert_eq!(
 			plan("1/3", &exact).map(|s| typed(&s)).as_deref(),
-			Ok("string(exact(1/3→))")
+			Ok("string(exact(1/3))")
 		);
 	}
 
@@ -1196,9 +1202,16 @@ mod tests {
 	use nspire_link::{Device, Options};
 	use nspire_sim::{Model, Screen, SimCalculator};
 
+	/// The home screen with "Settings..." selected.
 	fn home() -> Screen {
+		home_with_bar(167, 133)
+	}
+
+	/// The home screen with the selection bar at `x`, `y`.
+	fn home_with_bar(x: usize, y: usize) -> Screen {
 		let mut s = Screen::new(320, 240, 16);
 		s.fill_rect(0, 0, 320, 26, (49, 52, 49));
+		s.fill_rect(x, y, 143, 20, (33, 121, 206));
 		for (i, &c) in TILES.iter().enumerate() {
 			s.fill_rect(23 + 40 * i, 171, 34, 34, c);
 		}
@@ -1224,11 +1237,12 @@ mod tests {
 		s
 	}
 
-	/// The handheld as the design expects it: A opens the Scratchpad, typed keys show, Enter answers, Home goes home.
+	/// The handheld as a CX II-T CAS on OS 6.4 behaves: A opens the Scratchpad, typed keys show, Enter answers, Home
+	/// goes home and selects Calculate.
 	fn expected(keys: &[Key], caret: bool) -> Screen {
 		match keys.last() {
 			None => home(),
-			Some(&k) if k == keys::HOME => home(),
+			Some(&k) if k == keys::HOME => home_with_bar(10, 53),
 			Some(_) => {
 				let entered = keys.contains(&keys::ENTER);
 				scratchpad(keys.len() - 1 - usize::from(entered), entered, caret)
@@ -1344,31 +1358,25 @@ mod tests {
 		// as the caret showed there, and two rows of margin on each side.
 		assert_eq!(&done.png[16..23], &[0, 0, 1, 64, 0, 0, 0]);
 		assert!((14..=45).contains(&done.png[23]), "{} rows", done.png[23]);
-		// Exponents and fractions are left with Right.
+		// Exponents are left with Right.
 		assert_eq!(
 			typed_keys("x^2")[7..],
 			[keys::X, keys::POWER, keys::TWO, keys::RIGHT, keys::RIGHT_PAREN]
 		);
 		assert_eq!(typed_keys("-2")[7], keys::NEG);
 
-		// Back home with the selection moved: the answer stands, the difference is reported, and no Esc follows.
+		// The mouse pointer in the rows of the entry line is not text on it.
 		let mut h = scripted(|keys, caret| {
 			let mut s = expected(keys, caret);
-			if keys.contains(&keys::HOME) {
-				s.fill_rect(167, 140, 143, 13, (33, 121, 206));
+			if !keys.is_empty() && !keys.contains(&keys::HOME) {
+				s.fill_rect(126, 33, 9, 14, (0, 0, 0));
 			}
 			s
 		});
 		let done = run(&mut h, &typed_keys("1+1"), &FAST, later(), &mut None)
 			.map_err(|s| s.why)
 			.expect("answered");
-		let late = done.late.expect("reported");
-		assert!(
-			late.why.starts_with("step 5") && late.why.contains("no key"),
-			"{}",
-			late.why
-		);
-		assert_eq!(h.sim.keys().last(), Some(&keys::HOME));
+		assert!(done.late.is_none());
 	}
 
 	#[test]

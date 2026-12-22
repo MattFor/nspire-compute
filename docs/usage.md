@@ -113,7 +113,8 @@ The probe runs one symbolic entry, so a machine with a missing or broken `giac` 
 
 ## The handheld
 
-This path is experimental, off by default and not yet tested on hardware.
+This path is experimental and off by default. On hardware only `1+1` and `x^2+1` are tested, on a TI-Nspire CX II-T
+CAS with OS 6.4. The brackets for fractions (below) are not.
 
 `where: handheld` sends the calculation to the machine that announces a TI-Nspire (`device/nspire`); without
 shared-compute, to this machine. It never falls back to the engine. There, `nspire-compute eval --handheld` types the
@@ -156,9 +157,9 @@ because every part without a name counts. The checks cannot see everything. A na
 whose value nobody here knows: a large number stored in one can still make a calculation slow.
 
 The expression is typed as `string(EXPR)`, with `exact()` or `approx()` inside for those modes. `^` opens an exponent
-and `/` a fraction on the handheld, so the right arrow leaves each one, and a numerator of more than one element goes
-in brackets. Before any key, the keys are replayed through Nspire Desktop's model of TI's entry line; when they do
-not give the expression back, the call refuses.
+on the handheld, so the right arrow leaves it. `/` stays on the line, so brackets keep a fraction together:
+`1/2+3` is typed as `string((1/2)+3)`. Before any key, the keys are replayed through Nspire Desktop's model of TI's
+entry line; when they do not give the expression back, the call refuses.
 
 ### The sequence
 
@@ -173,27 +174,27 @@ handheld during a call. Keys go at the driver's pace (250 ms apart), at most 20 
 | 2    | `A`            | Not the home screen, and an empty entry line (see below)          |
 | 3    | the expression | A change in one band of at most 40 rows: the entry line           |
 | 4    | `Enter`        | A change that holds still, within 10 s                            |
-| 5    | `Home`         | The home screen, as at step 1                                     |
+| 5    | `Home`         | The home screen with no dialog                                    |
 
 After any surprise from step 2 on, the sequence follows one rule: one `Esc`, one screenshot, no further key, and a
-report that names the step. Step 1 presses nothing, not even `Esc`, because a dialog there is the owner's own. Step 5
-presses no `Esc` when the home screen shows but differs from step 1 (a moved selection): it only reports it. Each stop
-saves its screenshot as `stop-*.png` in `$XDG_RUNTIME_DIR/nspire-compute/` and names it.
+report that names the step. Step 1 presses nothing, not even `Esc`, because a dialog there is the owner's own. Each
+stop saves its screenshot as `stop-*.png` in `$XDG_RUNTIME_DIR/nspire-compute/` and names it. After a call, the home
+screen has Calculate selected, whatever was selected before.
 
-Step 2 finds the entry line by the blink of its caret. Nothing else may stand in the caret's rows: text left there
-(by hand, or by a call stopped while it typed) stops the sequence before it types. So does a Scratchpad with no caret,
-as when a history row is selected. The drawing it expects is the one of TI's computer software; if the caret of the
-handheld is another, every call stops at step 2. Every run saves the Scratchpad as `A` opened it (`scratchpad-*.png`).
+Step 2 finds the entry line by the blink of its caret. Nothing else may stand before the caret or in the 40 columns
+after it: text left there (by hand, or by a call stopped while it typed) stops the sequence before it types. The mouse
+pointer farther along the line does not. A Scratchpad with no caret, as when a history row is selected, stops it too.
+Every run saves the Scratchpad as `A` opened it (`scratchpad-*.png`).
 
-The checks were proven against nspire-driver's simulator: the keys and screenshots go over its link protocol, but it
-has no Scratchpad, so the tests draw each screen from a script. The first run on a real handheld is a supervised one.
+The tests use nspire-driver's simulator: the keys and screenshots go over its link protocol, but it has no Scratchpad,
+so the tests draw each screen from a script.
 
 ### The answer is an image
 
 The handheld's answer comes back as a picture of the rows that changed at Enter: the entry and its answer. The
 command line prints the path of that PNG (`answer-*.png` in `$XDG_RUNTIME_DIR/nspire-compute/`); `--json` gives it as
 `image` (base64) and `path`. The MCP tool returns it as an image, with `machine` and no `answer` text. `note` says
-what went wrong after the answer had come, as a home screen at the end that differs from the one at the start.
+what went wrong after the answer had come, as a dialog over the home screen at the end.
 
 A text reader of the answer needs a glyph table made from real screenshots of every glyph. It becomes worth building
 when agents call the handheld often enough that reading images is the bottleneck.
