@@ -9,10 +9,10 @@
 
 ### Fixed
 
-- The handheld mode types a fraction in brackets, so `1/2+3` is no longer computed as `string(1/2)+3`. This is not yet
-  confirmed on a handheld.
-- A home screen with Calculate selected no longer stops a handheld calculation. Neither does the mouse pointer when it
-  stands away from the start of the entry line.
+- The experimental handheld mode computes expressions with fractions. Before, it typed `1/2+3` as `string(1/2)+3`, which
+  gave a wrong answer.
+- A full Scratchpad, a home screen with Calculate selected or the mouse pointer beside the entry line no longer stops a
+  handheld calculation.
 
 ## [1.0.0] - 01:53 CET 20-12-2026
 

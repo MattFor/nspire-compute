@@ -187,9 +187,9 @@ text: open the Scratchpad and delete it by hand. A Scratchpad with no caret, as 
 it too. Every run saves the Scratchpad as `A` opened it (`scratchpad-*.png`).
 
 Step 3 checks the screen after each group of at most 20 keys, before the next key goes out. The caret must blink behind
-text. Above the entry line
-stands the history as `A` showed it, moved up when the entry pushes a full page. Below the entry the page is empty.
-Anything else, such as a dialog, stops the sequence. The mouse pointer may stand anywhere but on the caret.
+text. Above the entry line stands the history as `A` showed it, moved up when the entry pushes a full page. Below the
+entry the page is empty. Anything else, such as a dialog, stops the sequence. The mouse pointer may stand anywhere but
+on the caret.
 
 The tests use nspire-driver's simulator: the keys and screenshots go over its link protocol, but it has no Scratchpad,
 so the tests draw each screen from a script.
