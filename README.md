@@ -6,7 +6,7 @@
 
 TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on the best machine of a shared-compute mesh.
 
-![Terminal output of nspire-compute eval solving, factoring, differentiating and formatting expressions in TI-Nspire forms](docs/images/eval.png)
+![Four terminals with nspire-compute eval: equations, calculus, matrices with statistics and finance, and the JSON output next to the MCP tool](docs/images/showcase.png)
 
 ## Features
 
