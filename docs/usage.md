@@ -186,7 +186,8 @@ there (by hand, or by a call stopped while it typed) stops the sequence before i
 text: open the Scratchpad and delete it by hand. A Scratchpad with no caret, as when a history row is selected, stops
 it too. Every run saves the Scratchpad as `A` opened it (`scratchpad-*.png`).
 
-Step 3 checks the screen before every further key, `Enter` too. The caret must blink behind text. Above the entry line
+Step 3 checks the screen after each group of at most 20 keys, before the next key goes out. The caret must blink behind
+text. Above the entry line
 stands the history as `A` showed it, moved up when the entry pushes a full page. Below the entry the page is empty.
 Anything else, such as a dialog, stops the sequence. The mouse pointer may stand anywhere but on the caret.
 
