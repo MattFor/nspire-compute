@@ -11,6 +11,7 @@
 
 - The experimental handheld mode computes expressions with fractions. Before, it typed `1/2+3` as `string(1/2)+3`, which
   gave a wrong answer.
+- A sum of thousands of terms, such as `Σ(sin(k),k,1,3900)`, no longer ends the program.
 - A full Scratchpad, a home screen with Calculate selected or the mouse pointer beside the entry line no longer stops a
   handheld calculation.
 

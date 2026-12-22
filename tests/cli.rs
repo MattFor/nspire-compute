@@ -96,6 +96,15 @@ fn symbolic_answers_in_ti_form() {
 }
 
 #[test]
+fn a_sum_of_thousands_of_terms_does_not_end_the_program() {
+	if !have_giac() {
+		return;
+	}
+	let o = eval(&["Σ(sin(k),k,1,3900)"]);
+	assert!(o.status.code().is_some(), "{o:?}");
+}
+
+#[test]
 fn the_handheld_path_is_off_until_its_owner_turns_it_on() {
 	let dir = scratch("handheld");
 	let run = |args: &[&str]| {

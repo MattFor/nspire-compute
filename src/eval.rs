@@ -178,6 +178,9 @@ pub fn timeout(v: &str, max: u64) -> Result<u64, String> {
 		.ok_or_else(|| format!("timeout {v:?}: give whole seconds from 1 to {max}"))
 }
 
+/// What Nspire Desktop gives its engine: a sum of thousands of terms overflows the 2 MB of an ordinary thread.
+const STACK: usize = 64 << 20;
+
 /// Evaluate `req` with a fresh problem; the answer, or why there is none.
 pub fn evaluate(req: &Request) -> Reply {
 	if req.handheld {
@@ -190,9 +193,12 @@ pub fn evaluate(req: &Request) -> Reply {
 	let (expr, settings, limit) = (req.expr.clone(), req.settings, req.limit);
 	// The engine's own limit covers Giac; the fast path and TI's own commands run in this process, so a watchdog
 	// covers them.
-	std::thread::spawn(move || {
+	let started = std::thread::Builder::new().stack_size(STACK).spawn(move || {
 		let _ = tx.send(run(&mut cas, &expr, &settings, limit));
 	});
+	if let Err(e) = started {
+		return failed(NO_ENGINE, format!("cannot start the calculation: {e}"));
+	}
 	match rx.recv_timeout(req.limit + GRACE) {
 		Ok(reply) => reply,
 		Err(_) => {
