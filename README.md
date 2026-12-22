@@ -18,7 +18,7 @@ TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on t
 - Angle mode, calculation mode, display digits and a time limit on every call. Each expression passes as one argument,
   never through a shell or as Giac code.
 - Handheld mode (`eval --handheld` and `where: handheld`) types a checked expression into a real TI-Nspire's Scratchpad
-  and returns a screen image. It is experimental, off by default and not yet tested on hardware.
+  and returns a screen image. It is experimental and off by default. On hardware only `1+1` and `x^2+1` are tested.
 
 TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI.
 

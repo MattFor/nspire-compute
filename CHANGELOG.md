@@ -7,6 +7,13 @@
 - The experimental handheld mode stops before it types when the Scratchpad's entry line holds text or cannot be found.
 - `calculate` says plainly that no machine on the mesh has `nspire-compute` when it computes here for that reason.
 
+### Fixed
+
+- The handheld mode types a fraction in brackets, so `1/2+3` is no longer computed as `string(1/2)+3`. This is not yet
+  confirmed on a handheld.
+- A home screen with Calculate selected no longer stops a handheld calculation. Neither does the mouse pointer when it
+  stands away from the start of the entry line.
+
 ## [1.0.0] - 01:53 CET 20-12-2026
 
 First release.
