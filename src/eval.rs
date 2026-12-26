@@ -36,7 +36,7 @@ pub const HELP: &str = "nspire-compute eval [OPTIONS] [--] EXPR...: evaluate a T
 The words of EXPR are joined with spaces; put -- before an expression that starts with -.
   --angle radian|degree|gradian      angle mode (radian)
   --mode auto|exact|approx           calculation mode (auto)
-  --digits float|floatN|fixN         display digits, N 0-12 (float6)
+  --digits float|floatN|fixN         display digits, floatN 1-12, fixN 0-12 (float6)
   --timeout SECS                     time limit, 1-600 (30)
   --json                             print one JSON object instead of text
   --handheld                         evaluate on the TI-Nspire connected here, in its Scratchpad (see the docs)
