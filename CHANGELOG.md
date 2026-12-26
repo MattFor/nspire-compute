@@ -8,11 +8,24 @@
 
 ### Changed
 
+- The answers come from the engine of Nspire Desktop 1.1.0.
+- `nInt` and `nSolve` answer without Giac, so they also work where Giac is not installed.
+- Entries that store many values are much faster: 300 stores in one entry took 1 s and now take 0.01 s.
 - The experimental handheld mode stops before it types when the Scratchpad's entry line holds text or cannot be found.
 - `calculate` says plainly that no machine on the mesh has `nspire-compute` when it computes here for that reason.
 
 ### Fixed
 
+- `solve` finds more solutions: `solve(abs(sin(x))=1,x)` and `solve(0.5*x^2-1.5*x=1,x)` were `false`, and
+  `solve(x^3-x-3=0,x)` was an error.
+- Inequalities with letters list their cases: `solve(a*x≤b,x)` was `x=b/a`, and `solve(x^2<a,x)` was `false`.
+- `∫(1/x,x,−1,1)` is `undef`; it was 0.
+- `nInt` of a fast oscillation gives one right number: `nInt(sin(1000*x),x,0,100)` gave a list of two.
+- `fMin` and `fMax` find the lowest and highest point of a range: `fMin(cos(x)+sin(x),x,0,2*π)` was at its ends.
+- A number is added to each element of a list that a function gives: `seq(y^i,i,1,3)+5` is `{y+5,y^2+5,y^3+5}`.
+- `0.1+0.2=0.3` is `true`; it was `false`. `ℯ^(1000.)` is `1.97007ᴇ434`; it was 0.
+- `36*_km/_hr▶_m/_s` and `[[5,4][4,5]]^(1/2)` have an answer; they were errors.
+- A function with too many arguments gives an error: `sin(1,2)` was `sin(1)`.
 - The experimental handheld mode computes expressions with fractions. Before, it typed `1/2+3` as `string(1/2)+3`, which
   gave a wrong answer.
 - A sum of thousands of terms, such as `Σ(sin(k),k,1,3900)`, no longer ends the program.

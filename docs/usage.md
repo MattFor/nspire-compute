@@ -231,12 +231,13 @@ The probe reads only the USB IDs that Linux lists; shared-compute runs it again 
 
 ## What differs from TI
 
-The CAS layer matches TI's own answers in about nine of ten examples of the reference guide, and gives the right value
-in most of the others. Where it differs, it is in form, mostly: see
+The CAS layer matches TI's own answers in 96 of 100 examples of the reference guide, and gives the right value in 98 of
+100. Where it differs, it is in form, mostly: see
 [nspire-cas](https://github.com/MattFor/nspire-desktop/tree/master/crates/nspire-cas#fidelity) for the list. Known
 gaps:
 
-- `deSolve` answers only what Giac solves explicitly; TI also gives implicit solutions.
-- Nonlinear systems without a starting guess, and numeric factoring in Auto mode, can give fewer answers than TI.
+- `deSolve` leaves equations that Giac cannot solve as they were typed, and TI writes some implicit solutions in another
+  form.
+- Nonlinear systems without a starting guess can give fewer answers than TI.
 - Each call is a new problem: nothing carries over between calls, as if each had its own document.
 - No Complex format option: the format is Real. Complex input (`@i`) and `cSolve`, `cZeros` give complex answers.
