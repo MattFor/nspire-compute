@@ -60,6 +60,7 @@ jobs:
           v=${GITHUB_REF_NAME#v}
           d=nspire-compute-$TARGET-v$v
           mkdir -p "$d" dist
+          packaging/licenses "$TARGET" >"$d/LICENSE-THIRD-PARTY"
           cp "target/$TARGET/release/nspire-compute" LICENSE README.md "$d/"
           cp -R skills "$d/"
           tar -czf "dist/$d.tgz" "$d"
@@ -67,7 +68,7 @@ jobs:
           # MCPB bundle for the Official MCP Registry.
           mkdir -p mcpb/server
           install -m 0755 "target/$TARGET/release/nspire-compute" mcpb/server/nspire-compute
-          cp LICENSE README.md mcpb/
+          cp LICENSE "$d/LICENSE-THIRD-PARTY" README.md mcpb/
           jq -n --arg v "$v" '{
             manifest_version: "0.3",
             name: "nspire-compute",
@@ -96,7 +97,7 @@ jobs:
               runtimes: {}
             }
           }' > mcpb/manifest.json
-          (cd mcpb && zip -rq "../dist/nspire-compute-$TARGET-mcp-v$v.mcpb" manifest.json server LICENSE README.md)
+          (cd mcpb && zip -rq "../dist/nspire-compute-$TARGET-mcp-v$v.mcpb" manifest.json server LICENSE LICENSE-THIRD-PARTY README.md)
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

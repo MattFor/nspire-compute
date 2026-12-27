@@ -24,6 +24,7 @@ simulator and never reach a real calculator.
 ```sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
+shellcheck packaging/licenses && shfmt -d -i 4 -ci -bn packaging/licenses
 npx prettier@3.9.6 --check .
 cargo deny --all-features --config deny.toml check
 ```

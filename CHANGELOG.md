@@ -6,6 +6,10 @@
 
 - Official MCP Registry bundle (`.mcpb`) and manifest (`io.github.MattFor/nspire-compute`).
 
+### Added
+
+- Each release archive holds the licences of the Rust crates in the program.
+
 ### Changed
 
 - The answers come from the engine of Nspire Desktop 1.1.0.
