@@ -7,11 +7,11 @@
     "url": "https://github.com/MattFor/nspire-compute",
     "source": "github"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/MattFor/nspire-compute/releases/download/v1.0.0/nspire-compute-x86_64-unknown-linux-musl-mcp-v1.0.0.mcpb",
+      "identifier": "https://github.com/MattFor/nspire-compute/releases/download/v1.0.1/nspire-compute-x86_64-unknown-linux-musl-mcp-v1.0.1.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"
