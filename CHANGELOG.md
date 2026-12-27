@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Official MCP Registry bundle (`.mcpb`) and manifest (`io.github.MattFor/nspire-compute`).
+
 ### Changed
 
 - The experimental handheld mode stops before it types when the Scratchpad's entry line holds text or cannot be found.

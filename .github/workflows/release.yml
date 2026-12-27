@@ -37,7 +37,7 @@ jobs:
         # The arm64 image may lack rustup.
         run: |
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y musl-tools
+          sudo apt-get -o Acquire::Retries=3 install -y musl-tools zip
           if ! command -v rustup >/dev/null; then
             curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
             echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
@@ -57,11 +57,46 @@ jobs:
       - name: Archive
         # cargo-binstall's default layout: <crate>-<target>-v<version>/<binary>.
         run: |
-          d=nspire-compute-$TARGET-v${GITHUB_REF_NAME#v}
-          mkdir "$d" dist
+          v=${GITHUB_REF_NAME#v}
+          d=nspire-compute-$TARGET-v$v
+          mkdir -p "$d" dist
           cp "target/$TARGET/release/nspire-compute" LICENSE README.md "$d/"
           cp -R skills "$d/"
           tar -czf "dist/$d.tgz" "$d"
+
+          # MCPB bundle for the Official MCP Registry.
+          mkdir -p mcpb/server
+          install -m 0755 "target/$TARGET/release/nspire-compute" mcpb/server/nspire-compute
+          cp LICENSE README.md mcpb/
+          jq -n --arg v "$v" '{
+            manifest_version: "0.3",
+            name: "nspire-compute",
+            display_name: "Nspire Compute",
+            version: $v,
+            description: "TI-Nspire CX CAS exact algebra, calculus and matrix answers computed via giac on Linux",
+            author: { name: "MattFor", url: "https://github.com/MattFor" },
+            repository: { type: "git", url: "https://github.com/MattFor/nspire-compute" },
+            license: "MIT",
+            server: {
+              type: "binary",
+              entry_point: "server/nspire-compute",
+              mcp_config: {
+                command: "${__dirname}/server/nspire-compute",
+                args: ["mcp"]
+              }
+            },
+            tools: [
+              {
+                name: "calculate",
+                description: "Evaluate a TI-Nspire CX CAS expression on the best free shared-compute machine or locally"
+              }
+            ],
+            compatibility: {
+              platforms: ["linux"],
+              runtimes: {}
+            }
+          }' > mcpb/manifest.json
+          (cd mcpb && zip -rq "../dist/nspire-compute-$TARGET-mcp-v$v.mcpb" manifest.json server LICENSE README.md)
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -83,11 +118,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the tag against the version
+      - name: Check the tag against the versions
         run: |
           t=${GITHUB_REF_NAME#v}
           v=$(sed -n '/^\[package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
           [ "$v" = "$t" ] || { echo "::error file=Cargo.toml::Cargo.toml says $v, the tag says $GITHUB_REF_NAME"; exit 1; }
+          grep -q "\"version\": \"$t\"" server.json || { echo "::error file=server.json::server.json version does not match $t"; exit 1; }
+          grep -q "nspire-compute-x86_64-unknown-linux-musl-mcp-v$t.mcpb" server.json || { echo "::error file=server.json::server.json MCPB URL does not match $t"; exit 1; }
 
       - name: Release notes from the changelog
         run: |
@@ -114,3 +151,49 @@ jobs:
           body_path: notes.md
           files: dist/*
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+  # Publishes the MCPB bundle metadata to the Official MCP Registry using GitHub OIDC.
+  mcp-registry:
+    name: Publish to the MCP Registry
+    needs: release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-x86_64-unknown-linux-musl
+          path: dist
+
+      - name: Fill MCPB SHA-256 into server.json
+        run: |
+          t=${GITHUB_REF_NAME#v}
+          sha=$(sha256sum "dist/nspire-compute-x86_64-unknown-linux-musl-mcp-v$t.mcpb" | awk '{print $1}')
+          jq --arg sha "$sha" '.packages[0].fileSha256 = $sha' server.json > server.tmp
+          mv server.tmp server.json
+
+      - name: Install mcp-publisher
+        # Pinned with GitHub's digest of the release asset; Dependabot does not update it.
+        run: |
+          curl -fsSL -o mcp-publisher.tar.gz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.21/mcp-publisher_linux_amd64.tar.gz
+          echo "ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59  mcp-publisher.tar.gz" | sha256sum -c
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+
+      - name: Log in with GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish
+        run: |
+          ./mcp-publisher validate
+          for i in 1 2 3 4 5; do
+            echo "MCP Registry publish attempt $i/5"
+            if ./mcp-publisher publish; then exit 0; fi
+            sleep 15
+          done
+          exit 1

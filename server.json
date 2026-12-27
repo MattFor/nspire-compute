@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.MattFor/nspire-compute",
+  "description": "TI-Nspire CX CAS exact algebra, calculus and matrix answers computed via giac on Linux",
+  "title": "Nspire Compute",
+  "repository": {
+    "url": "https://github.com/MattFor/nspire-compute",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/MattFor/nspire-compute/releases/download/v1.0.0/nspire-compute-x86_64-unknown-linux-musl-mcp-v1.0.0.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

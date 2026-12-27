@@ -3,6 +3,7 @@
 [![CI](https://github.com/MattFor/nspire-compute/actions/workflows/ci.yml/badge.svg)](https://github.com/MattFor/nspire-compute/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/MattFor/nspire-compute)](https://github.com/MattFor/nspire-compute/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-nspire--compute-blue)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.MattFor/nspire-compute)
 
 TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on the best machine of a shared-compute mesh.
 
@@ -44,6 +45,8 @@ Or build from source:
 git clone https://github.com/MattFor/nspire-compute
 cargo install --locked --path nspire-compute
 ```
+
+MCP Registry name: `mcp-name: io.github.MattFor/nspire-compute`
 
 ## Usage
 
