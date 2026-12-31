@@ -3,7 +3,10 @@
 [![CI](https://github.com/MattFor/nspire-compute/actions/workflows/ci.yml/badge.svg)](https://github.com/MattFor/nspire-compute/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/MattFor/nspire-compute)](https://github.com/MattFor/nspire-compute/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-nspire--compute-blue)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.MattFor/nspire-compute)
+[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-nspire--compute-blue)](https://registry.modelcontextprotocol.io/?q=io.github.MattFor/nspire-compute)
+![|](https://img.shields.io/badge/-6e7681?style=flat)
+[![Discord](https://img.shields.io/badge/Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/T2yNra8A9x)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/mattfor)
 
 TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on the best machine of a shared-compute mesh.
 
