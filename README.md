@@ -25,7 +25,7 @@ TI-Nspire CX CAS answers for AI agents and scripts: Nspire Desktop's engine on t
   and returns a screen image. It is experimental and off by default. On hardware only `1+1`, `x^2+1` and `1/2+3` are
   tested, with a slower build that takes a screenshot after every key.
 
-TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI.
+TI-Nspire is a trademark of [Texas Instruments](https://education.ti.com). This project is not affiliated with or endorsed by TI.
 
 ## Requirements
 
