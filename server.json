@@ -3,6 +3,7 @@
   "name": "io.github.MattFor/nspire-compute",
   "description": "TI-Nspire CX CAS exact algebra, calculus and matrix answers computed via giac on Linux",
   "title": "Nspire Compute",
+  "websiteUrl": "https://nspire.mattfor.com/nspire-compute/",
   "repository": {
     "url": "https://github.com/MattFor/nspire-compute",
     "source": "github"
