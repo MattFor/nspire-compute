@@ -1,10 +1,6 @@
 # Changelog
 
-## [1.0.1] - 21:21 CET 27-12-2026
-
-### Added
-
-- Official MCP Registry bundle (`.mcpb`) and manifest (`io.github.MattFor/nspire-compute`).
+## [Unreleased]
 
 ### Added
 
@@ -15,8 +11,6 @@
 - The answers come from the engine of Nspire Desktop 1.1.0.
 - `nInt` and `nSolve` answer without Giac, so they also work where Giac is not installed.
 - Entries that store many values are much faster: 300 stores in one entry took 1 s and now take 0.01 s.
-- The experimental handheld mode stops before it types when the Scratchpad's entry line holds text or cannot be found.
-- `calculate` says plainly that no machine on the mesh has `nspire-compute` when it computes here for that reason.
 
 ### Fixed
 
@@ -30,6 +24,20 @@
 - `0.1+0.2=0.3` is `true`; it was `false`. `ℯ^(1000.)` is `1.97007ᴇ434`; it was 0.
 - `36*_km/_hr▶_m/_s` and `[[5,4][4,5]]^(1/2)` have an answer; they were errors.
 - A function with too many arguments gives an error: `sin(1,2)` was `sin(1)`.
+
+## [1.0.1] - 21:21 CET 27-12-2026
+
+### Added
+
+- Official MCP Registry bundle (`.mcpb`) and manifest (`io.github.MattFor/nspire-compute`).
+
+### Changed
+
+- The experimental handheld mode stops before it types when the Scratchpad's entry line holds text or cannot be found.
+- `calculate` says plainly that no machine on the mesh has `nspire-compute` when it computes here for that reason.
+
+### Fixed
+
 - The experimental handheld mode computes expressions with fractions. Before, it typed `1/2+3` as `string(1/2)+3`, which
   gave a wrong answer.
 - A sum of thousands of terms, such as `Σ(sin(k),k,1,3900)`, no longer ends the program.
