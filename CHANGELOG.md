@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.0] - 18:04 CET 02-01-2027
 
 ### Added
 
@@ -61,5 +61,6 @@ First release.
   and returns a screen image. Off by default and not yet tested on hardware; refuses expressions that could store a
   variable, loop, run a program or change a setting before pressing any key.
 
+[1.1.0]: https://github.com/MattFor/nspire-compute/releases/tag/v1.1.0
 [1.0.1]: https://github.com/MattFor/nspire-compute/releases/tag/v1.0.1
 [1.0.0]: https://github.com/MattFor/nspire-compute/releases/tag/v1.0.0
