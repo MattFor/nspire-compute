@@ -408,13 +408,14 @@ dependencies = [
 
 [[package]]
 name = "nspire-cas"
-version = "1.0.1"
-source = "git+https://github.com/MattFor/nspire-desktop?tag=v1.0.1#5b395ad672e6c510c6d4795c618df4894eb1fd91"
+version = "1.1.0"
+source = "git+https://github.com/MattFor/nspire-desktop?tag=v1.1.0#c26ec1e91e0b13140756f70e950069416cd4d424"
 dependencies = [
  "nspire-math",
  "num-bigint",
  "num-rational",
  "num-traits",
+ "rlimit",
 ]
 
 [[package]]
@@ -435,8 +436,8 @@ dependencies = [
 
 [[package]]
 name = "nspire-link"
-version = "1.0.0"
-source = "git+https://github.com/MattFor/nspire-driver?tag=v1.0.0#8244798a4f689830cbd8cfbed9855b623b90d3f9"
+version = "1.1.0"
+source = "git+https://github.com/MattFor/nspire-driver?tag=v1.1.0#07f8cb78d4762ceae3ded38903df648a1c858868"
 dependencies = [
  "log",
  "nusb",
@@ -446,8 +447,8 @@ dependencies = [
 
 [[package]]
 name = "nspire-math"
-version = "1.0.1"
-source = "git+https://github.com/MattFor/nspire-desktop?tag=v1.0.1#5b395ad672e6c510c6d4795c618df4894eb1fd91"
+version = "1.1.0"
+source = "git+https://github.com/MattFor/nspire-desktop?tag=v1.1.0#c26ec1e91e0b13140756f70e950069416cd4d424"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -458,16 +459,16 @@ dependencies = [
 
 [[package]]
 name = "nspire-sim"
-version = "1.0.0"
-source = "git+https://github.com/MattFor/nspire-driver?tag=v1.0.0#8244798a4f689830cbd8cfbed9855b623b90d3f9"
+version = "1.1.0"
+source = "git+https://github.com/MattFor/nspire-driver?tag=v1.1.0#07f8cb78d4762ceae3ded38903df648a1c858868"
 dependencies = [
  "nspire-link",
 ]
 
 [[package]]
 name = "nspired"
-version = "1.0.0"
-source = "git+https://github.com/MattFor/nspire-driver?tag=v1.0.0#8244798a4f689830cbd8cfbed9855b623b90d3f9"
+version = "1.1.0"
+source = "git+https://github.com/MattFor/nspire-driver?tag=v1.1.0#07f8cb78d4762ceae3ded38903df648a1c858868"
 dependencies = [
  "log",
  "nspire-link",
@@ -646,6 +647,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "rlimit"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7043b63bd0cd1aaa628e476b80e6d4023a3b50eb32789f2728908107bd0c793a"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
